@@ -39,12 +39,16 @@ keep the volume and stop. This includes volumes left after
   does not contain the threads.
 - **Current project devcontainer plan** uses `t3-sandbox-<full SHA-256>`
   of the resolved host path bytes. New containers use the label
-  `io.diamondlightsource.t3-sandbox.launcher-project`. Close prototype
-  sessions before launching. The launcher ignores prototype containers
-  and leaves their data in place. The default bind is at
+  `io.diamondlightsource.t3-sandbox.launcher-project`. The default bind is at
   `/workspaces/<basename>`. Check the approved `workspaceMount` and
-  `workspaceFolder`, including any project subfolder. Don't infer an image
-  mode volume from this rule.
+  `workspaceFolder`, including any project subfolder.
+- **Launcher image** uses `t3-sandbox-image-<full SHA-256>` with the same
+  hash and launcher label. The project bind uses the resolved host path.
+
+Earlier packaged versions used the prototype label with the full-hash
+volumes. Never mix launcher versions for a project. See
+[container ownership after an upgrade](container-ownership)
+before replacing an older packaged container.
 
 Threads, settings and T3 worktree files live in the volume. Browser pairing
 uses a separate profile keyed by resolved project and port. Under

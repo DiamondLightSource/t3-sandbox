@@ -12,6 +12,7 @@ import tarfile
 import time
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from io import BytesIO, StringIO
 from pathlib import Path
 from unittest.mock import Mock
@@ -212,7 +213,7 @@ def test_failed_launch(
             assert (folder / "checked").read_text() == CID
         raise RefusalError("failed")
 
-    if existing in ("running", "stopped"):
+    if existing != "foreign":
         (tmp_path / (project_key(plan.project) + ".container")).write_text(
             f"{CID}\n{container._reuse_key(plan)}"
         )
@@ -241,21 +242,29 @@ def test_failed_launch(
     }.get(existing, [])
 
 
-@pytest.mark.parametrize("present", [True, False])
-def test_previous_label(
-    plan: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, present: bool
+@pytest.mark.parametrize("image", [False, True])
+@pytest.mark.parametrize("recorded", [False, True])
+def test_previous_volume(
+    plan: Plan,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    image: bool,
+    recorded: bool,
 ) -> None:
-    record = tmp_path / (project_key(plan.project) + ".container")
-    record.write_text(f"{CID}\n{container._reuse_key(plan)}")
-    podman = Mock(side_effect=["", "" if present else None])
+    plan = replace(plan, image=image)
+    key = project_key(plan.project, image)
+    if recorded:
+        (tmp_path / f"{key}.container").write_text("b" * 64 + "\nstale")
+    podman = Mock(side_effect=["", CID])
     monkeypatch.setattr(container, "podman", podman)
-    monkeypatch.setattr(container, "_up", Mock(side_effect=RefusalError("creating")))
     with pytest.raises(
-        RefusalError, match="different project label" if present else "creating"
+        RefusalError, match=f"podman ps -a --filter volume=t3-sandbox-{key}"
     ):
-        container._launch(plan, [], tmp_path / "private", True, 10)
-    assert podman.call_args_list[0].args[-1] == f"label={engine.LABEL}={plan.project}"
-    podman.assert_called_with("container", "exists", CID, optional=True)
+        container._launch(plan, [], tmp_path / "private", recorded, 10)
+    assert podman.call_args_list[0].args[-1] == f"label={engine.LABEL}={plan.identity}"
+    podman.assert_called_with(
+        "ps", "-aq", "--no-trunc", "--filter", f"volume=t3-sandbox-{key}"
+    )
 
 
 def test_install_rechecks_preserved_binary(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -427,7 +436,7 @@ with (folder / "lock").open("w") as lock:
     with pytest.raises(RefusalError, match=sig.name):
         container._launch(plan, [sys.executable, "-c", script], tmp_path, False, 5)
     assert signal.getsignal(sig) == before
-    assert calls[1:] == [("rm", "-f", "-t", "5", CID)]
+    assert calls[2:] == [("rm", "-f", "-t", "5", CID)]
     with (tmp_path / "lock").open() as lock:
         _wait_unlocked(lock.fileno())
 
