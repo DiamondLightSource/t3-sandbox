@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import sys
+from importlib.metadata import version
 from pathlib import Path
 from typing import TextIO
 
@@ -193,6 +194,9 @@ def _mode(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--version", action="version", version=f"t3-sandbox {version('t3-sandbox')}"
+    )
     parser.add_argument(
         "action", nargs="?", default="shell", choices=["shell", "window", "clean"]
     )

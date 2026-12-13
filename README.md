@@ -21,6 +21,7 @@ mounted by many DLS projects. Then launch from the project directory.
 
 ```sh
 uv tool install --link-mode=copy /trusted/t3-sandbox
+t3-sandbox --version  # Check the installed launcher version
 cd /path/to/project
 t3-sandbox
 ```

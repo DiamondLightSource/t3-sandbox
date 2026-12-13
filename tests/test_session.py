@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import time
+from importlib.metadata import version
 from pathlib import Path
 from unittest.mock import Mock
 from uuid import uuid4
@@ -19,6 +20,17 @@ import pytest
 from t3_sandbox import cli, session, window
 from t3_sandbox.config import STATE, RefusalError, project_key
 from t3_sandbox.container import Container, interrupts
+
+
+def test_version(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["t3-sandbox", "--version"])
+    monkeypatch.setattr(cli, "launch", Mock(side_effect=AssertionError))
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 0
+    assert capsys.readouterr() == (f"t3-sandbox {version('t3-sandbox')}\n", "")
 
 
 def test_ports() -> None:
