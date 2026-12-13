@@ -15,12 +15,11 @@ from typing import cast
 from uuid import uuid4
 
 from . import window
-from .config import RefusalError
+from .config import RUN, RefusalError
 from .container import Container
 from .engine import podman
 from .tools import devcontainer
 
-RUN = "/run/t3-sandbox"
 HELPER = f"{RUN}/t3-background"
 
 
@@ -51,14 +50,21 @@ def hooks(commands: list[object]) -> str:
 
 
 def prepare(container: Container, folder: Path, token: str) -> None:
-    # Only a private, per-session directory is writable for requests. The jail
-    # cannot see /run/t3-sandbox. Never put hook arguments on the host argv.
+    # The pinned jail masks /run/user with tmpfs when it exists. The rest
+    # of /run can be read by jailed UID 0, regardless of file permissions.
     cid = container.id
     target = f"{RUN}/{token}"
     script = Path(__file__).with_name("t3-background")
     attach = folder / "attach"
+    attach.touch(mode=0o600)
     attach.write_text(hooks(container.attach))
-    podman("exec", cid, "install", "-d", "-m", "700", RUN, target)
+    podman(
+        "exec",
+        cid,
+        "sh",
+        "-ec",
+        f'test "$(realpath -m {RUN})" = {RUN}; install -d -m 700 {RUN} {target}',
+    )
     podman("cp", str(script), f"{cid}:{target}/helper")
     podman("cp", str(attach), f"{cid}:{target}/attach")
     podman(
@@ -119,6 +125,7 @@ def watch(
     """Consume a fixed file by name. Neither file contents nor URLs cross over."""
     # One Podman process per terminal. Bound initial attachment even if the
     # devcontainer CLI hangs before handing over the terminal.
+    profile = window.profile_dir(os.environ, port)
     events = subprocess.Popen(
         ["podman", "exec", cid, HELPER, "_watch", token],
         stdin=subprocess.DEVNULL,
@@ -142,7 +149,7 @@ def watch(
             except subprocess.TimeoutExpired:
                 pass
             if browser and browser.poll() is not None:
-                if browser.returncode:
+                if browser.returncode and not window.window_open(profile):
                     print(
                         "\r\nt3-sandbox: window failed. Try t3-sandbox window.\r",
                         file=sys.stderr,
@@ -151,11 +158,17 @@ def watch(
             if select.select([stream], [], [], 0)[0]:
                 if not os.read(stream.fileno(), 4096):
                     return shell.wait()
-                if not browser and not deadline:
+                if not browser and not deadline and not window.window_open(profile):
                     deadline = time.monotonic() + 60
             if not deadline:
                 continue
-            if ready(cid, port):
+            if time.monotonic() >= deadline:
+                deadline = 0
+                print(
+                    "\r\nt3-sandbox: no ready server owned by this container.\r",
+                    file=sys.stderr,
+                )
+            elif ready(cid, port):
                 deadline = 0
                 browser = subprocess.Popen(
                     [
@@ -172,12 +185,6 @@ def watch(
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                     start_new_session=True,
-                )
-            elif time.monotonic() >= deadline:
-                deadline = 0
-                print(
-                    "\r\nt3-sandbox: no ready server owned by this container.\r",
-                    file=sys.stderr,
                 )
         return shell.wait()
     finally:

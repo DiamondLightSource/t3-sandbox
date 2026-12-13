@@ -15,6 +15,14 @@ minutes in total. Check these commands independently if setup is incomplete.
 T3 startup waits up to a minute for the readiness message. If the port was
 taken after launch, close the shells and relaunch with a different port.
 
+If the launcher was killed with `SIGKILL`, its server may still own the old
+port. Relaunch without `--port`, run `t3 stop` in the new shell, then `t3`.
+This stops the shared project server, so check with other shell users first.
+
+The pinned jail masks `/run/user` with a private filesystem. Keep that path
+out of workspace and jail write grants so agents cannot read pairing logs
+or attachment scripts under `/run/user/t3-sandbox`.
+
 Each shell can request a window by creating a marker in its private container
 directory. The host ignores its contents. A window opened automatically ends
 with the requesting terminal. Another shell can reopen it. Host `window` uses

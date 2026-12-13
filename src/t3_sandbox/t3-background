@@ -1,6 +1,6 @@
 #!/bin/bash
 # Called by a shell function. A second executable named t3 would shadow the jail.
-run=/run/t3-sandbox
+run=/run/user/t3-sandbox
 real=/usr/local/bin/t3
 export CLAUDE_SANDBOX_T3_AGENTS="codex pi"
 [[ ${IS_SANDBOX:-} != 1 ]] || exec "$real" "$@"
@@ -35,15 +35,19 @@ start() {
     lock
     [[ $id =~ ^[a-f0-9]{32}$ && -f $run/$id/pid ]] ||
         { echo "Open a t3-sandbox shell first." >&2; return 1; }
-    if ! running; then
+    if running; then
+        if [[ $port != "$T3_SANDBOX_PORT" ]]; then
+            echo "T3 Code is still on port $port. Run t3 stop, then t3." >&2
+            return 1
+        fi
+    else
         port=$T3_SANDBOX_PORT
         if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
             echo "Port $port is busy. Relaunch with another --port." >&2
             return 1
         fi
-        umask 077
-        rm -f "$log"
-        : > "$log" || return 1
+        rm -f "$log" || return 1
+        (umask 077; : > "$log") || return 1
         # Keep stdin open independently of any one terminal. When the jailed
         # command exits, terminate the rest of its private process group.
         setsid bash -c '"$1" --port "$2" < <(tail -f /dev/null); kill -- -$$' \
@@ -130,27 +134,46 @@ unalias claude codex pi t3 2>/dev/null || :
 function claude { /usr/local/bin/claude "$@"; }
 function codex { /usr/local/bin/codex "$@"; }
 function pi { /usr/local/bin/pi "$@"; }
-function t3 { /run/t3-sandbox/t3-background "$@"; }
+function t3 { /run/user/t3-sandbox/t3-background "$@"; }
 RC
     case "$sh" in
         zsh)
-            cat > "$run/$id/.zshrc" <<'RC'
-export ZDOTDIR=$T3_ORIGINAL_ZDOTDIR
-[[ ! -r $ZDOTDIR/.zshrc ]] || source "$ZDOTDIR/.zshrc"
-source "/run/t3-sandbox/$T3_SANDBOX_SESSION/agents"
+            cat > "$run/$id/.zshenv" <<'RC'
+if [[ -v T3_ORIGINAL_ZDOTDIR ]]; then
+    export ZDOTDIR=$T3_ORIGINAL_ZDOTDIR
+else
+    unset ZDOTDIR
+fi
+unset T3_ORIGINAL_ZDOTDIR
+[[ ! -r ${ZDOTDIR-$HOME}/.zshenv ]] || source "${ZDOTDIR-$HOME}/.zshenv"
+# The original .zshenv may have selected a different startup directory.
+[[ ! -v ZDOTDIR ]] || T3_ORIGINAL_ZDOTDIR=$ZDOTDIR
+ZDOTDIR=/run/user/t3-sandbox/$T3_SANDBOX_SESSION
 RC
-            export T3_ORIGINAL_ZDOTDIR=${ZDOTDIR:-$HOME} ZDOTDIR="$run/$id"
+            cat > "$run/$id/.zshrc" <<'RC'
+if [[ -v T3_ORIGINAL_ZDOTDIR ]]; then
+    ZDOTDIR=$T3_ORIGINAL_ZDOTDIR
+else
+    unset ZDOTDIR
+fi
+unset T3_ORIGINAL_ZDOTDIR
+[[ ! -r ${ZDOTDIR-$HOME}/.zshrc ]] || source "${ZDOTDIR-$HOME}/.zshrc"
+source "/run/user/t3-sandbox/$T3_SANDBOX_SESSION/agents"
+RC
+            unset T3_ORIGINAL_ZDOTDIR
+            [[ ! -v ZDOTDIR ]] || export T3_ORIGINAL_ZDOTDIR=$ZDOTDIR
+            export ZDOTDIR="$run/$id"
             args=(-i) ;;
         fish)
             args=(-i -C '
                 function claude; /usr/local/bin/claude $argv; end
                 function codex; /usr/local/bin/codex $argv; end
                 function pi; /usr/local/bin/pi $argv; end
-                function t3; /run/t3-sandbox/t3-background $argv; end') ;;
+                function t3; /run/user/t3-sandbox/t3-background $argv; end') ;;
         *)
             cat > "$run/$id/bashrc" <<'RC'
 [[ ! -r ~/.bashrc ]] || source ~/.bashrc
-source "/run/t3-sandbox/$T3_SANDBOX_SESSION/agents"
+source "/run/user/t3-sandbox/$T3_SANDBOX_SESSION/agents"
 RC
             args=(--rcfile "$run/$id/bashrc" -i) ;;
     esac

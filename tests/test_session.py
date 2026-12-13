@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -135,6 +136,7 @@ def test_background(tmp_path: Path, hangup: bool) -> None:
     helper.chmod(0o700)
     real.write_text("""#!/bin/bash
 [[ $CLAUDE_SANDBOX_T3_AGENTS == 'codex pi' ]] || exit 1
+umask > inherited
 echo 'Token: dummy'
 echo 'server is ready'
 cat >/dev/null
@@ -171,9 +173,10 @@ cat >/dev/null
         pytest.fail("helper did not reach expected state")
 
     with open_shell() as first, open_shell() as second:
-        send(first, b"t3")
+        send(first, b"umask 002; t3")
         request = wait("*/window")
         assert (tmp_path / "attached").exists()
+        assert (tmp_path / "inherited").read_text().strip() == "0002"
         assert (tmp_path / "t3.log").stat().st_mode & 0o077 == 0
         token = request.parent.name
         if hangup:
@@ -202,3 +205,105 @@ cat >/dev/null
         send(second, b"exit\ny")
         second.communicate(timeout=12)
         assert not (tmp_path / "server").exists()
+
+
+def test_time_wait_port() -> None:
+    # The listening end actively closes, leaving a TCP TIME_WAIT entry.
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        address = server.getsockname()
+        with socket.create_connection(address) as client:
+            server.accept()[0].close()
+            assert client.recv(1) == b""
+    with socket.socket() as plain, pytest.raises(OSError):
+        plain.bind(address)
+    assert cli.choose_port(None, address[1], False) == address[1]
+    assert cli.choose_port(address[1], None, False) == address[1]
+
+
+def test_zsh_startup(tmp_path: Path) -> None:
+    if not shutil.which("zsh"):
+        pytest.skip("needs zsh")
+    token = uuid4().hex
+    folder = tmp_path / token
+    folder.mkdir()
+    (folder / "attach").touch()
+    helper = tmp_path / "t3-background"
+    script = Path(session.__file__).with_name(helper.name).read_text()
+    helper.write_text(script.replace(session.RUN, str(tmp_path)))
+    original = tmp_path / "original"
+    original.mkdir()
+    (original / ".zshenv").write_text("export ZDOTDIR=$HOME/next\nexport STARTED=yes\n")
+    (tmp_path / "next").mkdir()
+    (tmp_path / "next/.zshrc").write_text(
+        '[[ $STARTED = yes && $ZDOTDIR = $HOME/next ]] && touch "$HOME/loaded"\n'
+    )
+    subprocess.run(
+        ["bash", str(helper), "_session", token, "1234", "zsh", "0"],
+        env={
+            "HOME": str(tmp_path),
+            "ZDOTDIR": str(original),
+            "PATH": os.environ["PATH"],
+        },
+        input=b"(( $+functions[t3] )) && touch installed\nexit\n",
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+        timeout=10,
+    )
+    assert (tmp_path / "loaded").exists()
+    assert (tmp_path / "installed").exists()
+
+
+@pytest.mark.parametrize("case", ["reopen", "peer", "timeout"])
+def test_watch(
+    case: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reader, writer = os.pipe()
+    events = Mock(stdout=os.fdopen(reader, "rb", buffering=0))
+    first = Mock(returncode=0)
+    first.poll.side_effect = [None, 0]
+    second = Mock()
+    launch = Mock(side_effect=[events, first, second])
+    end = Mock()
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(window, "end_group", end)
+    monkeypatch.setattr(window, "window_open", Mock(return_value=case == "peer"))
+    ready = Mock(return_value=case != "timeout")
+    monkeypatch.setattr(session, "ready", ready)
+    clock = Mock()
+    monkeypatch.setattr(session, "time", clock)
+    shell = Mock()
+    step = 0
+
+    def tick(timeout: int) -> int:
+        nonlocal step
+        step += 1
+        if step == 4:
+            return 0
+        clock.monotonic.return_value = step * 31
+        if step == 1 or case == "reopen":
+            os.write(writer, b".")
+        raise subprocess.TimeoutExpired("shell", timeout)
+
+    shell.wait.side_effect = tick
+    shell.poll.return_value = None
+    with os.fdopen(writer, "wb", buffering=0) as pipe:
+        pipe.write(b"+")
+        assert session.watch(shell, "cid", "session", 3773, True) == 0
+    errors = capsys.readouterr().err
+    assert ("no ready server" in errors) == (case == "timeout")
+    assert "window failed" not in errors
+    if case == "reopen":
+        assert launch.call_count == 3
+        for call in launch.call_args_list[1:]:
+            assert call.args[0][-5:] == [
+                "--port",
+                "3773",
+                "--container",
+                "podman",
+                "cid",
+            ]
+        end.assert_called_with(second, patience=12)
+    else:
+        assert launch.call_count == 1
+        assert ready.call_count == (2 if case == "timeout" else 0)

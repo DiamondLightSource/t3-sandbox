@@ -35,6 +35,34 @@ def test_subproject_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     )
 
 
+def check_private_state(cid: str) -> None:
+    # As in the pinned package's t3_e2e.sh, substitute a probe for the battery
+    # only in this disposable CI container. Test existence, never read secrets.
+    probe = f"""
+set -eu
+test -s {session.RUN}/t3.log
+test -s {session.RUN}/*/attach
+battery=/usr/libexec/claude-sandbox/verify-sandbox-battery.sh
+cp -p "$battery" "$battery.saved"
+trap 'mv "$battery.saved" "$battery"' EXIT
+cat > "$battery" <<'PROBE'
+test "$(id -u)" = 0 && test ! -e {session.RUN} && echo private-state-hidden
+PROBE
+/usr/local/bin/claude --sandbox-verify | tr -d '\\r' | grep -qx private-state-hidden
+"""
+    engine.podman(
+        "exec",
+        "-w",
+        "/workspaces/project",
+        cid,
+        "bash",
+        "-ec",
+        probe,
+        timeout=90,
+        action="Checking launcher storage in the UID 0 jail",
+    )
+
+
 def exercise_shell(project: Path, cid: str) -> None:
     """Run the public CLI on a terminal. Never collect its pairing output."""
     port = cli.choose_port(None, None, False)
@@ -73,6 +101,7 @@ def exercise_shell(project: Path, cid: str) -> None:
             time.sleep(1)
         else:
             pytest.fail("jailed T3 server did not answer")
+        check_private_state(cid)
         os.write(master, b"exit\ny\n")
         assert child.wait(timeout=35) == 0
         assert not window.listener(port)

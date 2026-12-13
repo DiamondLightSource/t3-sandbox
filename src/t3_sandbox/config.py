@@ -14,6 +14,7 @@ from uuid import uuid4
 Config = dict[str, Any]
 LOGIN = "/user-terminal-config"
 STATE = "/root/.t3"
+RUN = "/run/user/t3-sandbox"
 REQUIRED = (
     "--network=host",
     "--device=/dev/net/tun",
@@ -148,6 +149,8 @@ def mount_fields(value: Any) -> Config:
         raise RefusalError("Invalid mount target")
     fields["target"] = str(target)
     check_socket(target, host=False)
+    if target.is_relative_to(RUN) or target.is_relative_to("/var" + RUN):
+        raise RefusalError("Mount overlaps private launcher storage")
     source = fields.get("source", "")
     if fields.get("type") == "volume" and str(target) in (LOGIN, STATE):
         # This name is discarded after validation, never forwarded to Podman.

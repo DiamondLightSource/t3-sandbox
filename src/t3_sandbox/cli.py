@@ -40,6 +40,9 @@ def choose_port(requested: int | None, saved: int | None, active: bool) -> int:
             raise RefusalError("Use the port of the open project shells")
         return saved
     with socket.socket() as sock:
+        # Match the jail's relay probe. TIME_WAIT is safe to reuse, a live
+        # listener (even one using SO_REUSEADDR) still prevents this bind.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind(("127.0.0.1", requested or saved or 0))
         except OSError:

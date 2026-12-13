@@ -20,7 +20,7 @@ approving. Declining stops the launch. There is no default image yet.
 agent changed, has the container's rights. The installed `claude`, `codex`,
 `pi` and `t3` commands run jailed. In the shell, run `t3` to start T3 Code
 in the background. Pair in the confined window using the terminal code.
-Keep the code and the container's `/run/t3-sandbox/t3.log` private.
+Keep the code and the container's `/run/user/t3-sandbox/t3.log` private.
 Claude, Codex and Pi share the T3 jail and can access each other's settings
 and logins. You may need to enable Pi in T3 Code's settings too.
 
