@@ -13,6 +13,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 Config = dict[str, Any]
+WRITE_GRANT = "CLAUDE_SANDBOX_ALLOW_WRITE"
 LOGIN = "/user-terminal-config"
 STATE = "/root/.t3"
 RUN = "/run/user/t3-sandbox"
@@ -44,6 +45,12 @@ class Plan:
     override: Config = field(repr=False)
     mounts: tuple[Config, ...] = field(repr=False)
     image: bool = False
+
+    @property
+    def lockfile(self) -> Path:
+        return self.file.with_name(
+            self.file.name.replace("devcontainer.", "devcontainer-lock.")
+        )
 
     @property
     def identity(self) -> Path:
@@ -115,6 +122,20 @@ def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
         raise RefusalError("Cannot read devcontainer configuration") from None
     config = cast(Config, config)
     config.pop("configFilePath", None)
+    # Fallback would silently drop project restrictions such as NO_FORGE.
+    # Check before even an unrelated unsupported option can select an image.
+    check_environment(config)
+    # This only blocks fallback. The runArgs allowlist still governs execution.
+    args = config.get("runArgs", [])
+    if isinstance(args, list) and any(
+        isinstance(arg, str)
+        and ("CLAUDE_SANDBOX_" in arg or "IS_SANDBOX" in arg or "--env-file" in arg)
+        for arg in cast(list[object], args)
+    ):
+        raise RefusalError(
+            "Jail setting or environment file in runArgs. "
+            "Check the project's restrictions before choosing an image"
+        )
     try:
         plan = prepare(project, file, config)
     except LaunchInterruptedError:
@@ -222,6 +243,48 @@ def _run_args(args: list[Any]) -> bool:
     return root
 
 
+def reserved_setting(name: str) -> bool:
+    return name.startswith("CLAUDE_SANDBOX_") or name in (
+        "IS_SANDBOX",
+        "IS_SANDBOX_AGENT",
+    )
+
+
+def image_grant(config: Config, image: bool) -> str | None:
+    env = config.get("containerEnv", {})
+    if image and isinstance(env, dict):
+        return cast(Config, env).get(WRITE_GRANT)
+    return None
+
+
+def check_environment(config: Config, grant: str | None = None) -> None:
+    for key in ("remoteEnv", "containerEnv"):
+        if not isinstance(config.get(key, {}), dict):
+            raise RefusalError(f"Invalid {key}")
+        env: Config = config.get(key, {})
+        for name in env:
+            if "=" in name or "$" in name or "\0" in name:
+                raise RefusalError("Invalid environment name")
+            if reserved_setting(name) and not (
+                grant
+                and key == "containerEnv"
+                and name == WRITE_GRANT
+                and env[name] == grant
+            ):
+                if name == "CLAUDE_SANDBOX_NO_FORGE":
+                    raise RefusalError(
+                        "Reserved jail environment setting CLAUDE_SANDBOX_NO_FORGE. "
+                        "Set no-forge in the container's /etc/claude-sandbox.conf "
+                        "before removing the project restriction"
+                    )
+                raise RefusalError(f"Reserved jail environment setting {ascii(name)}")
+        if any(
+            name in env
+            for name in ("DOCKER_HOST", "CONTAINER_HOST", "CONTAINERD_ADDRESS")
+        ):
+            raise RefusalError("Container engine endpoints are unsupported")
+
+
 def prepare(project: Path, file: Path, config: Config, *, image: bool = False) -> Plan:
     """Validate resolved input before offering approval. Leave the input intact."""
     project = project.resolve()
@@ -267,15 +330,7 @@ def prepare(project: Path, file: Path, config: Config, *, image: bool = False) -
     for key in ("runArgs", "mounts"):
         if not isinstance(config.get(key, []), list):
             raise RefusalError(f"Invalid {key}")
-    for key in ("remoteEnv", "containerEnv"):
-        if not isinstance(config.get(key, {}), dict):
-            raise RefusalError(f"Invalid {key}")
-        env: Config = config.get(key, {})
-        if any(
-            name in env
-            for name in ("DOCKER_HOST", "CONTAINER_HOST", "CONTAINERD_ADDRESS")
-        ):
-            raise RefusalError("Container engine endpoints are unsupported")
+    check_environment(config, image_grant(config, image))
     root = _run_args(config.get("runArgs", []))
     workspace = mount_fields(
         config.get(

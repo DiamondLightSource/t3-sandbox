@@ -1,6 +1,8 @@
 ```{include} ../README.md
 ```
 
+Read the [threat model](threat-model.md) before approving a project.
+
 ## Launcher image
 
 Build from a trusted checkout containing the runtime Dockerfile from #7.
@@ -11,12 +13,24 @@ image settings for this mode.
 podman build --ignorefile Dockerfile.dockerignore --target runtime -t localhost/t3-sandbox:test .
 image=$(podman image inspect --format '{{.Id}}' localhost/t3-sandbox:test)
 cd /path/to/project
-uv run --project /path/to/t3-sandbox t3-sandbox --image --local-image "$image"
+t3-sandbox --image --local-image "$image"
 ```
 
 Omit `--image` to try the project first. Answering no, a missing configuration
-or a pre-approval configuration refusal selects the image. Approval requires
-a terminal. A configuration read error or timeout stops the launch, as do
+or an unsupported project option selects the image. Invalid environment
+settings, engine endpoints and reserved jail variables (`CLAUDE_SANDBOX_*`,
+`IS_SANDBOX`, `IS_SANDBOX_AGENT`) stop discovery. The same applies to
+`runArgs` mentioning a reserved variable or `--env-file`. Discovery cannot
+check policies inside Dockerfiles, Compose services or images it skips.
+Image mode ignores project restrictions, including `CLAUDE_SANDBOX_NO_FORGE`.
+
+To keep the jail from mounting the usual GitHub and GitLab credential
+directories, put `no-forge` on its own line in the trusted container
+image's `/etc/claude-sandbox.conf`. Verify the setting in the image before
+removing the project variable. Check other shared login files separately.
+Do not switch to an image without equivalent restrictions.
+
+Approval requires a terminal. A configuration read error or timeout stops the launch, as do
 build, inspection and startup failures. Use `--image` to skip discovery.
 The launcher generates a private configuration outside the checkout. Both
 the workspace and workdir use the canonical host path. Choose a folder
@@ -65,8 +79,8 @@ For a linked checkout, the launcher verifies absolute Git pointers in both
 directions and checks the host worktree list. Each launch asks before sharing
 the common `.git` directory and binding back just this checkout's registration.
 **Agents can change shared hooks, refs, Git configuration and the main index.**
-Host Git commands can later run those hooks. Use a standalone clone if
-you cannot grant that access.
+A standalone clone limits the impact to its own Git metadata. In either
+case host Git and IDEs can execute commands configured by agents.
 
 Do not move or replace checkouts or Git metadata while containers use
 them. If you initialise Git in a running non-Git folder, set the retention
@@ -90,8 +104,10 @@ than `stop` go to the jailed command.
 Each shell starts the merged `postAttachCommand` hooks in the background.
 They have no terminal input, their output is discarded and they have five
 minutes in total. Check these commands independently if setup is incomplete.
-T3 startup waits up to a minute for the readiness message. If the port was
-taken after launch, close the shells and relaunch with a different port.
+T3 startup waits up to a minute for the readiness message. Stopping a
+timed-out server also deletes its private log, including diagnostics and
+any pairing code. If the port was taken after launch, close the shells and
+relaunch with a different port.
 
 If the launcher was killed with `SIGKILL`, its server may still own the old
 port. Relaunch without `--port` and run `t3 stop` in the new shell.
@@ -116,13 +132,15 @@ The browser has its own network namespace. It can reach the local T3 Code
 server through a relay. If the listening socket changes, the relay stops.
 The window refuses downloads and external protocol handlers.
 
-Each user click can pass at most one HTTP or HTTPS address to the desktop
-browser. That browser has your usual network access and logins. If no
+Any trusted click can pass at most one page-selected HTTP or HTTPS address
+to the desktop browser, even if the control looks unrelated to navigation.
+That browser has your usual network access and logins. If no
 opener is available, copy the address and check it before opening it.
 
 ```{toctree}
 :hidden:
 
+threat-model
 migration
 image
 contributing
@@ -166,9 +184,9 @@ approval on every launch. Dockerfile and Feature builds require approval when
 creating or recreating a container. Reuse blocks builds.
 The launcher records approvals under `~/.local/state/t3-sandbox/approvals`.
 Unless there is a host command, it remembers explicit declines until the
-resolved configuration, devcontainer files or Dockerfile change. Remove the
-project's approval record to choose again. Declining a rebuild leaves any
-matching approval for ordinary reuse intact.
+resolved configuration, devcontainer files, Feature lockfile or Dockerfile
+change. Remove the project's approval record to choose again. Declining a
+rebuild leaves any matching approval for ordinary reuse intact.
 
 Host initialization and builds can run before inspection. Only approve trusted
 commands, build contexts and Features. The CLI passes through a Podman adapter
@@ -192,9 +210,12 @@ into the image. The reuse check does not track those inputs.
 even if the replacement fails. The T3 volume survives. A failed reuse leaves
 an already running container alone.
 
-An existing Feature lockfile is frozen. If it no longer matches the requested
-Features, review those changes and regenerate the lockfile using the project's
-devcontainer CLI workflow before retrying. Provisioning never updates it.
+The launcher fingerprints and freezes an existing Feature lockfile beside
+the configuration, either `.devcontainer/devcontainer-lock.json` or
+`.devcontainer-lock.json`. Adding, editing or removing it invalidates approval.
+Without a lockfile, Feature resolution can change between builds. Review
+transitive Features too. Regenerate stale locks with the project's devcontainer
+CLI workflow and recreate to apply changes. Provisioning never writes the lock.
 
 Startup times out after 20 minutes by default. Installation has a separate
 15-minute limit. Errors identify the stage and hide potentially sensitive

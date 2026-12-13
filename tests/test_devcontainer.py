@@ -4,13 +4,23 @@ import shutil
 import subprocess
 import sys
 from copy import deepcopy
+from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 
 import pytest
 
-from t3_sandbox.approval import approve
-from t3_sandbox.config import REQUIRED, Config, Plan, RefusalError, prepare, read_config
+from t3_sandbox import approval
+from t3_sandbox.approval import approve, fingerprint
+from t3_sandbox.config import (
+    REQUIRED,
+    Config,
+    Plan,
+    RefusalError,
+    UnsupportedError,
+    prepare,
+    read_config,
+)
 from t3_sandbox.inspection import check_inspection
 
 
@@ -184,7 +194,7 @@ def test_approval(project: Path, tmp_path: Path) -> None:
 def inspected(plan: Plan) -> Config:
     """Synthetic subset of Podman inspect for a created container."""
     return {
-        "Config": {"User": "root", "Labels": {}},
+        "Config": {"User": "root", "Labels": {}, "Env": ["PATH=/usr/bin:/bin"]},
         "EffectiveCaps": ["CAP_CHOWN", "CAP_SETUID"],
         "BoundingCaps": ["CAP_CHOWN", "CAP_SETUID"],
         "HostConfig": {"NetworkMode": "host", "Privileged": False, "CapAdd": None},
@@ -491,3 +501,220 @@ def test_runtime_socket_dirs(
             make_plan(
                 project, mounts=[f"type=bind,src={tmp_path / name}/podman,dst=/other"]
             )
+
+
+@pytest.mark.parametrize("location", ["project", "parent", "extra", "login"])
+@pytest.mark.parametrize("editable", [True, False])
+def test_protect_launcher(
+    project: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    location: str,
+    editable: bool,
+) -> None:
+    extra = tmp_path / "extra"
+    alias = tmp_path / "alias"
+    alias.symlink_to(extra)
+    plan = make_plan(
+        project,
+        workspaceMount=f"source={project.parent},target=/workspaces,type=bind",
+        mounts=[f"source={alias},target=/extra,type=bind"],
+    )
+    approve(plan, terminal=Terminal("yes"))
+    exposed = {
+        "project": project,
+        "parent": project.parent / "launcher",
+        "extra": extra,
+        "login": Path.home() / ".config/terminal-config",
+    }[location]
+    if editable:
+        monkeypatch.setattr(approval, "__file__", str(exposed / "src/pkg/approval.py"))
+    else:
+        monkeypatch.setattr(sys, "prefix", str(exposed / ".venv"))
+    with pytest.raises(RefusalError, match="Install t3-sandbox"):
+        approve(plan, terminal=StringIO())
+
+
+@pytest.mark.parametrize("key", ["containerEnv", "remoteEnv"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "CLAUDE_SANDBOX_ALLOW_WRITE",
+        "CLAUDE_SANDBOX_T3_AGENTS",
+        "CLAUDE_SANDBOX_WORKSPACE_ROOT",
+        "CLAUDE_SANDBOX_UNKNOWN",
+        "IS_SANDBOX",
+        "IS_SANDBOX_AGENT",
+    ],
+)
+def test_reserved_settings(project: Path, key: str, name: str) -> None:
+    settings = {key: {name: "sensitive"}}
+    with pytest.raises(RefusalError, match="Reserved"):
+        make_plan(project, **settings)
+    plan = make_plan(project)
+    data = inspected(plan)
+    data["Config"]["Labels"]["devcontainer.metadata"] = json.dumps([settings, {}])
+    with pytest.raises(RefusalError, match="Reserved"):
+        check_inspection(plan, [data])
+    data = inspected(plan)
+    data["Config"]["Env"].append(f"{name}=sensitive")
+    with pytest.raises(RefusalError, match="jail") as error:
+        check_inspection(plan, [data])
+    assert "sensitive" not in str(error.value)
+
+
+def test_feature_approval(project: Path) -> None:
+    file = project / ".devcontainer.json"
+    file.write_text("{}")
+    hooks = (
+        "onCreateCommand",
+        "updateContentCommand",
+        "postCreateCommand",
+        "postStartCommand",
+        "postAttachCommand",
+    )
+    plan = prepare(
+        project,
+        file,
+        {
+            "image": "base",
+            "features": {"example/feature:1": {}},
+            **dict.fromkeys(hooks, "sensitive"),
+        },
+    )
+    lock = project / ".devcontainer-lock.json"
+    original = fingerprint(plan)
+    for content, status in [(None, "absent"), ("{}", "frozen"), ("changed", "frozen")]:
+        if content:
+            lock.write_text(content)
+        output = StringIO()
+        approve(plan, terminal=Terminal("y"), output=output)
+        report = output.getvalue()
+        assert all(hook in report for hook in hooks)
+        assert "sensitive" not in report and "outside the jail" in report
+        assert "transitive Features" in report and status in report
+    lock.unlink()
+    assert fingerprint(plan) == original
+    with pytest.raises(RefusalError, match="terminal"):
+        approve(plan, terminal=StringIO())
+    lock.symlink_to(project / "missing")
+    with pytest.raises(RefusalError, match="regular"):
+        fingerprint(plan)
+
+
+def test_project_defaults(project: Path) -> None:
+    file = Path(__file__).parents[1] / ".devcontainer/devcontainer.json"
+    lines = file.read_text().splitlines()
+    config = json.loads(
+        "\n".join(s for s in lines if not s.lstrip().startswith("//")).replace(
+            "${localWorkspaceFolder}", str(project)
+        )
+    )
+    plan = prepare(project, project / ".devcontainer/devcontainer.json", config)
+    assert plan.override["remoteEnv"]["PATH"].startswith("${containerEnv:PATH}:/cache/")
+    check_inspection(plan, [inspected(plan)])
+
+
+def test_image_environment(project: Path) -> None:
+    image = "b" * 64
+    common = project.parent / "main/.git"
+    key = "CLAUDE_SANDBOX_ALLOW_WRITE"
+    plan = prepare(
+        project,
+        project / ".devcontainer/devcontainer.json",
+        {"image": image, "containerEnv": {key: str(common)}},
+        image=True,
+    )
+    data = inspected(plan)
+    data["Image"] = image
+    data["Config"]["WorkingDir"] = str(project)
+    grant = f"{key}={common}"
+    defaults = [
+        "PATH=/usr/local/bin:/usr/bin:/bin:/cache/venv/bin",
+        "UV_CACHE_DIR=/cache/uv",
+        "VIRTUAL_ENV=/cache/venv",
+    ]
+    data["Config"]["Env"] = defaults + [grant]
+    labels = data["Config"]["Labels"]
+    labels["devcontainer.metadata"] = json.dumps(
+        [
+            {"remoteUser": "root"},
+            {"containerEnv": {key: str(common)}, "overrideCommand": False},
+        ]
+    )
+    check_inspection(plan, [data])
+    for setting in (
+        {"containerEnv": {key: str(common) + "/other"}},
+        {"remoteEnv": {key: str(common)}},
+        {"containerEnv": {"IS_SANDBOX": "1"}},
+    ):
+        bad = deepcopy(data)
+        bad["Config"]["Labels"]["devcontainer.metadata"] = json.dumps([setting])
+        with pytest.raises(RefusalError, match="Reserved"):
+            check_inspection(plan, [bad])
+    for extra in (
+        [],
+        [grant, grant],
+        [grant, "CLAUDE_SANDBOX_T3_AGENTS=pi"],
+        [grant + "/other"],
+        [None],
+    ):
+        data["Config"]["Env"] = defaults + extra
+        with pytest.raises(RefusalError):
+            check_inspection(plan, [data])
+    data["Config"]["Env"] = defaults
+    standalone = replace(plan, override={"image": image})
+    with pytest.raises(RefusalError, match="Reserved"):
+        check_inspection(standalone, [data])
+    labels.clear()
+    check_inspection(standalone, [data])
+
+
+def test_base_interpreter(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "base_prefix", str(project / "python"))
+    with pytest.raises(RefusalError, match="Install t3-sandbox"):
+        approve(make_plan(project), terminal=Terminal("y"))
+    monkeypatch.setattr(sys, "base_prefix", "/usr")
+    monkeypatch.setattr(sys, "prefix", "/usr")
+    approval.check_launcher(Path("/usr/share/doc"))
+    monkeypatch.setattr(sys, "executable", "/usr/bin/python3")
+    with pytest.raises(RefusalError, match="Install t3-sandbox"):
+        approval.check_launcher(Path("/usr/bin"))
+    with pytest.raises(RefusalError, match="Install t3-sandbox"):
+        approval.check_launcher(Path("/usr"))
+
+    with pytest.raises(RefusalError, match="Install t3-sandbox"):
+        approval.check_launcher(Path(os.__file__).resolve().parent / "site-packages")
+
+
+@pytest.mark.parametrize("privileged", [False, True])
+def test_no_fallback_dropping_jail_policy(project: Path, privileged: bool) -> None:
+    config = {
+        "image": "example",
+        "privileged": privileged,
+        "remoteEnv": {"CLAUDE_SANDBOX_NO_FORGE": "sensitive"},
+    }
+    output = json.dumps({"configuration": config})
+    with pytest.raises(RefusalError, match="NO_FORGE") as error:
+        read_config(project, [sys.executable, "-c", f"print({output!r})"])
+    assert "no-forge" in str(error.value)
+    assert not isinstance(error.value, UnsupportedError)
+    assert "sensitive" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["-e", "CLAUDE_SANDBOX_NO_FORGE=1"],
+        ["--env=CLAUDE_SANDBOX_NO_FORGE=1"],
+        ["-eIS_SANDBOX_AGENT=sensitive"],
+        ["--env-file=sensitive"],
+    ],
+)
+def test_no_fallback_for_run_args_policy(project: Path, args: list[str]) -> None:
+    config = {"image": "example", "runArgs": ["--privileged", *args]}
+    output = json.dumps({"configuration": config})
+    with pytest.raises(RefusalError, match="runArgs") as error:
+        read_config(project, [sys.executable, "-c", f"print({output!r})"])
+    assert not isinstance(error.value, UnsupportedError)
+    assert "sensitive" not in str(error.value)

@@ -4,11 +4,20 @@ import json
 from pathlib import Path
 from typing import cast
 
-from .config import Config, Plan, RefusalError, check_socket
+from .config import (
+    WRITE_GRANT,
+    Config,
+    Plan,
+    RefusalError,
+    check_environment,
+    check_socket,
+    image_grant,
+    reserved_setting,
+)
 from .worktrees import check_registry
 
 
-def _check_users(plan: Plan, config: Config) -> None:
+def _check_metadata(plan: Plan, config: Config, grant: str | None) -> None:
     if config["User"] not in ("", "0", "root"):
         raise RefusalError("Container must run as root")
     labels = config["Labels"]
@@ -29,6 +38,7 @@ def _check_users(plan: Plan, config: Config) -> None:
     for entry in entries:
         if not isinstance(entry, dict):
             raise RefusalError("Invalid devcontainer metadata")
+        check_environment(cast(Config, entry), grant)
         remote = cast(Config, entry).get("remoteUser", remote)
         if not isinstance(remote, str) or not remote:
             raise RefusalError("Invalid remoteUser metadata")
@@ -43,20 +53,26 @@ def check_inspection(plan: Plan, data: list[Config]) -> None:
         if len(data) != 1:
             raise RefusalError("Expected one inspected container")
         container = data[0]
+        config = container["Config"]
         if plan.image:
-            config = container["Config"]
             if container["Image"] not in (
                 plan.override["image"],
                 "sha256:" + plan.override["image"],
             ) or config["WorkingDir"] != str(plan.project):
                 raise RefusalError("Unexpected launcher image or workdir")
-            grant = "CLAUDE_SANDBOX_ALLOW_WRITE"
-            expected_grant = plan.override.get("containerEnv", {}).get(grant)
-            grants = [e for e in config["Env"] if e.startswith(grant + "=")]
-            if grants != ([f"{grant}={expected_grant}"] if expected_grant else []):
-                raise RefusalError("Unexpected jail write access to Git metadata")
+        env = config["Env"]
+        if not isinstance(env, list) or not all(
+            isinstance(e, str) for e in cast(list[object], env)
+        ):
+            raise RefusalError("Invalid container environment")
+        grant = image_grant(plan.override, plan.image)
+        settings = [
+            e for e in cast(list[str], env) if reserved_setting(e.partition("=")[0])
+        ]
+        if settings != ([f"{WRITE_GRANT}={grant}"] if grant else []):
+            raise RefusalError("Unexpected jail write grant or other jail setting")
         host: Config = container["HostConfig"]
-        _check_users(plan, container["Config"])
+        _check_metadata(plan, config, grant)
         if host["Privileged"] is not False or host["CapAdd"]:
             raise RefusalError("Container has extra privileges")
         for key in ("EffectiveCaps", "BoundingCaps"):
