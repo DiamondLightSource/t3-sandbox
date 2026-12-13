@@ -1,6 +1,49 @@
 ```{include} ../README.md
 ```
 
+## Launcher image
+
+Build from a trusted checkout containing the runtime Dockerfile from #7.
+Use its immutable local ID. The launcher accepts no tags or project-supplied
+image settings for this mode.
+
+```sh
+podman build --ignorefile Dockerfile.dockerignore --target runtime -t localhost/t3-sandbox:test .
+image=$(podman image inspect --format '{{.Id}}' localhost/t3-sandbox:test)
+cd /path/to/project
+uv run --project /path/to/t3-sandbox t3-sandbox --image --local-image "$image"
+```
+
+Omit `--image` to try the project first. Answering no, a missing configuration
+or a pre-approval configuration refusal selects the image. Approval requires
+a terminal. Build, inspection and startup failures stop the launch.
+The launcher generates a private configuration outside the checkout. Both
+the workspace and workdir use the canonical host path. Choose a folder
+outside system directories. The image entrypoint prepares logins and Python.
+Startup waits up to five minutes for a marker matching the current PID
+namespace and Tini start time.
+Set your host Git name and email before launching.
+
+Each checkout has its own image container, T3 volume and Python cache.
+Use `uv sync` and `uv run python` in the shell. Recreation keeps both
+volumes but Python changes can replace the virtual environment.
+Use `--image --recreate --local-image "$image"` after changing the image ID.
+Even `clean --image --threads` retains the Python cache.
+
+Linked checkouts use image mode. Standard absolute Git worktree registrations
+require a separate confirmation every launch. The launcher checks both Git
+pointers and the host worktree list. It shares only the common `.git`
+directory alongside the checkout, at the same paths in the container.
+**All agents can change shared hooks, refs, indexes and Git configuration.**
+Host Git commands can later execute those hooks. Use a standalone clone
+if you cannot grant that access or the mapping is unsupported.
+
+On a disposable rootless Podman host with an empty login directory, run
+`T3_TEST_IMAGE_ID="$image" uv run pytest tests/image_host.py` from the launcher
+checkout to exercise two linked checkouts and reopen an edited Git worktree
+under the T3 volume after recreation. Check actual T3 thread reopening and
+uncommitted edits separately in the window.
+
 ## Shell attachment
 
 The launcher uses the inspected container ID and the approved override with

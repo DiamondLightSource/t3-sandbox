@@ -27,6 +27,10 @@ class RefusalError(ValueError):
     """A devcontainer that the launcher cannot safely use."""
 
 
+class LaunchInterruptedError(RefusalError):
+    """A signal must stop selection even during configuration discovery."""
+
+
 @dataclass(frozen=True)
 class Plan:
     project: Path
@@ -34,10 +38,20 @@ class Plan:
     source_hash: bytes = field(repr=False)
     override: Config = field(repr=False)
     mounts: tuple[Config, ...] = field(repr=False)
+    image: bool = False
+
+    @property
+    def identity(self) -> Path:
+        return identity(self.project, self.image)
 
 
-def project_key(project: Path) -> str:
-    return sha256(bytes(project)).hexdigest()
+def identity(project: Path, image: bool) -> Path:
+    # Image labels can never equal an absolute project path.
+    return Path(project_key(project, True)) if image else project
+
+
+def project_key(project: Path, image: bool = False) -> str:
+    return ("image-" if image else "") + sha256(bytes(project)).hexdigest()
 
 
 def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
@@ -74,6 +88,8 @@ def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
         config = json.loads(result.stdout)["configuration"]
         if not isinstance(config, dict):
             raise RefusalError("Invalid configuration")
+    except LaunchInterruptedError:
+        raise
     except subprocess.TimeoutExpired:
         raise RefusalError(
             "Reading devcontainer configuration timed out after 60s"
@@ -184,7 +200,7 @@ def _run_args(args: list[Any]) -> bool:
     return root
 
 
-def prepare(project: Path, file: Path, config: Config) -> Plan:
+def prepare(project: Path, file: Path, config: Config, *, image: bool = False) -> Plan:
     """Validate resolved input before offering approval. Leave the input intact."""
     project = project.resolve()
     if "dockerComposeFile" in config or "service" in config:
@@ -219,10 +235,12 @@ def prepare(project: Path, file: Path, config: Config) -> Plan:
         build.get("args", {}), dict
     ):
         raise RefusalError("Invalid build context or arguments")
-    image = config.get("image")
-    if image is not None and (not isinstance(image, str) or image.startswith("-")):
+    reference = config.get("image")
+    if reference is not None and (
+        not isinstance(reference, str) or reference.startswith("-")
+    ):
         raise RefusalError("Invalid image")
-    if not (image or dockerfile):
+    if not (reference or dockerfile):
         raise RefusalError("Missing image or Dockerfile")
     for key in ("runArgs", "mounts"):
         if not isinstance(config.get(key, []), list):
@@ -251,6 +269,12 @@ def prepare(project: Path, file: Path, config: Config) -> Plan:
         raise RefusalError("Expected a workspace bind")
     mounts = [mount_fields(m) for m in config.get("mounts", [])]
     mounts = [m for m in mounts if m["target"] not in (LOGIN, STATE)]
+    if not image and any(
+        m["type"] == "volume"
+        and m["source"].startswith(("t3-sandbox-image-", "t3-sandbox-cache-image-"))
+        for m in mounts
+    ):
+        raise RefusalError("Launcher image volumes are private")
     mounts.extend(
         [
             mount_fields(
@@ -262,7 +286,7 @@ def prepare(project: Path, file: Path, config: Config) -> Plan:
             ),
             {
                 "type": "volume",
-                "source": f"t3-sandbox-{project_key(project)}",
+                "source": f"t3-sandbox-{project_key(project, image)}",
                 "target": STATE,
             },
         ]
@@ -279,6 +303,8 @@ def prepare(project: Path, file: Path, config: Config) -> Plan:
         mounts=mounts,
         workspaceMount=",".join(f"{k}={v}" for k, v in workspace.items()),
     )
+    if image:
+        override["runArgs"].extend(["--pull=never", f"--workdir={project}"])
     if root:
         override["containerUser"] = "root"
     if "containerUser" in override:
@@ -292,4 +318,5 @@ def prepare(project: Path, file: Path, config: Config) -> Plan:
         sha256(file.read_bytes()).digest(),
         override,
         (workspace, *mounts),
+        image,
     )

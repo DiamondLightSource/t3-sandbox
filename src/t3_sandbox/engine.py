@@ -61,22 +61,63 @@ def adapter(folder: Path, plan: Plan) -> str:
     # Use the same installed Python package, even when called from a project
     # with its own Python modules, shell environment or virtualenv.
     cmd = shlex.join([sys.executable, "-I", "-m", __name__, str(folder)])
+    if plan.image:
+        (folder / "image").touch()
     path = folder / "podman"
     path.write_text(f'#!/bin/sh\nexec {cmd} "$@"\n')
     path.chmod(0o700)
-    (folder / "plan").write_text(json.dumps([str(plan.project), plan.mounts]))
+    (folder / "plan").write_text(
+        json.dumps([str(plan.project), plan.mounts, plan.image])
+    )
     return str(path)
 
 
 def _inspect_before_start(folder: Path, cid: str) -> None:
-    project, mounts = json.loads((folder / "plan").read_text())
+    project, mounts, image = json.loads((folder / "plan").read_text())
     file = folder / "devcontainer.json"
-    plan = Plan(Path(project), file, b"", json.loads(file.read_text()), tuple(mounts))
-    check_inspection(plan, [inspect(cid, plan.project)])
+    plan = Plan(
+        Path(project), file, b"", json.loads(file.read_text()), tuple(mounts), image
+    )
+    check_inspection(plan, [inspect(cid, plan.identity)])
+
+
+def wait_ready(cid: str, timeout: int = 300) -> None:
+    # One bounded exec. Podman ends it if startup fails and PID 1 exits.
+    try:
+        podman(
+            "exec",
+            cid,
+            "/bin/sh",
+            "-ec",
+            r"""
+ns=$(readlink /proc/self/ns/pid)
+test -n "$ns"
+ticks=$(awk '{print $22}' /proc/1/stat)
+case "$ticks" in ""|*[!0-9]*) exit 1;; esac
+remaining=$1
+until [ "$(cat /proc/1/comm)" = tini ] &&
+    printf '%s %s\n' "$ns" "$ticks" | cmp -s - /run/t3-sandbox-ready; do
+    test "$remaining" -gt 0
+    remaining=$((remaining - 1))
+    sleep 0.2
+done
+""",
+            "ready",
+            str(timeout * 5),
+            timeout=timeout,
+        )
+    except RefusalError as error:
+        raise RefusalError(
+            f"Image startup failed or timed out waiting for readiness ({timeout}s). "
+            "Check the local image version and namespace setup."
+        ) from error
 
 
 def guarded(folder: Path, args: list[str]) -> list[str]:
     command = args[0]
+    image = (folder / "image").exists()
+    if image and command == "pull":
+        raise RefusalError("Cannot pull a local development image")
     checked = folder / "checked"
     if args[: len(RUN)] == RUN and not checked.exists():
         # Keep the CLI's mounts, labels, shell trampoline and image command.
@@ -107,6 +148,8 @@ def guarded(folder: Path, args: list[str]) -> list[str]:
             while i < len(args) and args[i] in ("-u", "-e", "-w"):
                 i += 2
             if i < len(args) and args[i] == cid:
+                if image and not (folder / "exec").exists():
+                    wait_ready(cid)
                 (folder / "exec").touch()
                 return args
     if command == "build" and not (folder / "build-approved").exists():

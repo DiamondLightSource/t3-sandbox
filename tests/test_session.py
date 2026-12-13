@@ -444,11 +444,17 @@ def test_repeated_hangup_during_cleanup() -> None:
     assert signal.getsignal(signal.SIGHUP) == original
 
 
+@pytest.mark.parametrize("image", [False, True])
 def test_launch_port_change(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    image: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     project = tmp_path / "project"
     project.mkdir()
+    if not image:
+        (project / ".devcontainer.json").write_text('{"image":"example"}')
     monkeypatch.chdir(project)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(sys, "argv", ["t3-sandbox", "--no-browser"])
@@ -458,7 +464,7 @@ def test_launch_port_change(
     monkeypatch.setattr(cli, "preflight", Mock())
     state = tmp_path / ".local/state/t3-sandbox/approvals"
     state.mkdir(parents=True)
-    ports = state / (project_key(project) + ".port")
+    ports = state / (project_key(project, image) + ".port")
     container = Container("a" * 64, "/workspace", {})
     provision = Mock(return_value=container)
     monkeypatch.setattr(cli, "provision", provision)
@@ -475,7 +481,9 @@ def test_launch_port_change(
     ports.write_text("65536")
     assert cli.main() == 1
     assert "Invalid saved port" in capsys.readouterr().err
-    provision.assert_called_once_with(project, recreate=False)
+    provision.assert_called_once_with(
+        project, recreate=False, image=image, local_image=None
+    )
 
 
 def test_attach_hangup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
