@@ -2,5 +2,9 @@
   {
     "version": "main",
     "url": "https://DiamondLightSource.github.io/t3-sandbox/main/"
+  },
+  {
+    "version": "image-0.1.0b1",
+    "url": "https://DiamondLightSource.github.io/t3-sandbox/image-0.1.0b1/"
   }
 ]
