@@ -26,8 +26,9 @@ and logins. You may need to enable Pi in T3 Code's settings too.
 
 Closing the window leaves T3 Code running. Run `t3` again to reopen it or
 `t3 stop` to stop the shared server. A second launch opens another shell.
-The last shell asks before stopping T3 Code on exit. Closing its terminal
-also stops the server. The container stays available for reuse.
+The last shell asks before stopping T3 Code on exit. Ctrl-C or Ctrl-D at
+that prompt returns to the shell. Closing its terminal stops the server.
+The container stays available for reuse.
 
 Use these options with the same host command in the same project directory.
 

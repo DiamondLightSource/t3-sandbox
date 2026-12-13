@@ -139,8 +139,19 @@ def watch(
     try:
         stream = events.stdout
         assert stream
-        if not select.select([stream], [], [], 90)[0] or stream.read(1) != b"+":
-            raise RefusalError("Devcontainer shell did not attach")
+        attach_by = time.monotonic() + 90
+        while time.monotonic() < attach_by:
+            readable = select.select([stream], [], [], 0.25)[0]
+            if (status := shell.poll()) is not None:
+                raise RefusalError(
+                    f"Devcontainer shell exited before attach (exit {status})"
+                )
+            if readable:
+                if stream.read(1) != b"+":
+                    raise RefusalError("Devcontainer shell did not attach")
+                break
+        else:
+            raise RefusalError("Devcontainer shell attachment timed out")
         if not automatic:
             return shell.wait()
         while shell.poll() is None:

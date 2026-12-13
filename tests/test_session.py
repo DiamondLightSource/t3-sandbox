@@ -2,6 +2,8 @@
 
 import argparse
 import os
+import pty
+import select
 import shutil
 import socket
 import subprocess
@@ -118,9 +120,9 @@ def test_owned_before_http(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not session.ready("cid", 1234)
 
 
-@pytest.mark.parametrize("hangup", [False, True])
-def test_background(tmp_path: Path, hangup: bool) -> None:
-    """Two shells, one server. Never echo captured output containing a token."""
+@pytest.fixture
+def helper(tmp_path: Path) -> Path:
+    """Use a disposable fake jail entry. Never echo captured pairing output."""
     if not Path(f"/proc/{os.getpid()}").is_dir() or not os.path.samefile(
         "/proc/self", f"/proc/{os.getpid()}"
     ):
@@ -142,6 +144,11 @@ echo 'server is ready'
 cat >/dev/null
 """)
     real.chmod(0o700)
+    return helper
+
+
+@pytest.mark.parametrize("hangup", [False, True])
+def test_background(tmp_path: Path, helper: Path, hangup: bool) -> None:
     env = dict(os.environ, HOME=str(tmp_path), IS_SANDBOX="0")
     port = str(cli.choose_port(None, None, False))
 
@@ -271,6 +278,7 @@ def test_watch(
     ready = Mock(return_value=case != "timeout")
     monkeypatch.setattr(session, "ready", ready)
     clock = Mock()
+    clock.monotonic.return_value = 0
     monkeypatch.setattr(session, "time", clock)
     shell = Mock()
     step = 0
@@ -307,3 +315,116 @@ def test_watch(
     else:
         assert launch.call_count == 1
         assert ready.call_count == (2 if case == "timeout" else 0)
+
+
+def test_early_attach_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+    shell = Mock()
+    shell.poll.side_effect = [None, 42]
+    events = Mock()
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=events))
+    monkeypatch.setattr(window, "end_group", Mock())
+    poll = Mock(return_value=([], [], []))
+    monkeypatch.setattr(select, "select", poll)
+    with pytest.raises(RefusalError, match="exit 42"):
+        session.watch(shell, "cid", "session", 3773, False)
+    assert poll.call_count == 2
+    assert 0 < poll.call_args.args[-1] <= 1
+
+
+def test_host_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    project = tmp_path / "project"
+    base = tmp_path / ".local/state/t3-sandbox/approvals" / project_key(project)
+    base.parent.mkdir(parents=True)
+    cid = "c" * 64
+    base.with_suffix(".container").write_text(cid + "\nkey")
+    base.with_suffix(".port").write_text("5123")
+    mount = {
+        "Destination": STATE,
+        "Type": "volume",
+        "Name": f"t3-sandbox-{project_key(project)}",
+    }
+    monkeypatch.setattr(cli, "preflight", Mock())
+    monkeypatch.setattr(cli, "inspect", Mock(return_value={"Mounts": [mount]}))
+    ready = Mock(return_value=True)
+    show = Mock(return_value=0)
+    monkeypatch.setattr(session, "ready", ready)
+    monkeypatch.setattr(window, "run", show)
+    args = argparse.Namespace(action="window", no_browser=False, recreate=False)
+    assert cli.launch(project, args) == 0
+    ready.assert_called_once_with(cid, 5123)
+    show.assert_called_once_with(
+        argparse.Namespace(port=5123), container=("podman", cid)
+    )
+
+
+def test_stop_prompt(tmp_path: Path, helper: Path) -> None:
+    """Drive the actual foreground process group on a disposable terminal."""
+    token = uuid4().hex
+    folder = tmp_path / token
+    folder.mkdir()
+    (folder / "attach").touch()
+    (tmp_path / ".bashrc").write_text("PS1='shell-ready> '\n")
+    env = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "TERM": "dumb"}
+    master, slave = pty.openpty()
+    child = subprocess.Popen(
+        [
+            "setsid",
+            "--ctty",
+            str(helper),
+            "_session",
+            token,
+            str(cli.choose_port(None, None, False)),
+            "bash",
+            "0",
+        ],
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        env=env,
+        cwd=tmp_path,
+    )
+    os.close(slave)
+
+    def expect(marker: bytes) -> None:
+        until = time.monotonic() + 10
+        output = b""
+        while marker not in output:
+            left = until - time.monotonic()
+            if left <= 0 or not select.select([master], [], [], left)[0]:
+                pytest.fail("terminal did not reach the expected prompt")
+            output += os.read(master, 4096)
+
+    try:
+        expect(b"shell-ready> ")
+        os.write(master, b"t3\n")
+        expect(b"shell-ready> ")
+        server = (tmp_path / "server").read_bytes()
+        for cancel in (b"\x03", b"\x04"):
+            os.write(master, b"exit\n")
+            expect(b"Stop T3 Code and leave?")
+            os.write(master, cancel)
+            expect(b"shell-ready> ")
+            assert (tmp_path / "server").read_bytes() == server
+        os.write(master, b"exit\n")
+        expect(b"Stop T3 Code and leave?")
+    finally:
+        os.close(master)
+        try:
+            child.wait(timeout=5)
+        finally:
+            # Mirror the host's cleanup after terminal loss.
+            subprocess.run(
+                [str(helper), "_end", token], env=env, check=True, timeout=12
+            )
+    assert not (tmp_path / "server").exists()
+
+
+def test_keyboard_interrupt(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["t3-sandbox"])
+    monkeypatch.setattr(cli.signal, "signal", Mock())
+    monkeypatch.setattr(cli, "launch", Mock(side_effect=KeyboardInterrupt))
+    assert cli.main() == 130
+    assert capsys.readouterr().err == "t3-sandbox: interrupted\n"

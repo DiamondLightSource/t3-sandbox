@@ -176,6 +176,9 @@ def main() -> int:
         for sig in (signal.SIGHUP, signal.SIGTERM):
             signal.signal(sig, interrupt)
         return launch(Path.cwd().resolve(), args)
+    except KeyboardInterrupt:
+        print("t3-sandbox: interrupted", file=sys.stderr)
+        return 130
     except (RefusalError, window.BrowserError) as error:
         print(f"t3-sandbox: {error}", file=sys.stderr)
         for note in getattr(error, "__notes__", []):
@@ -184,7 +187,6 @@ def main() -> int:
         OSError,
         ValueError,
         EOFError,
-        KeyboardInterrupt,
         subprocess.SubprocessError,
     ):
         print(

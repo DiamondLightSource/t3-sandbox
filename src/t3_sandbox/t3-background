@@ -118,8 +118,20 @@ finish() {
     stop || :
 }
 
+confirm_stop() {
+    local answer
+    # Ctrl-C must leave read, which Bash can otherwise resume after a trap.
+    trap 'return 1' INT
+    if read -r -p "Stop T3 Code and leave? [Y/n] " answer; then
+        [[ $answer != [nN]* ]]
+    else
+        # Ctrl-D cancels on a live terminal. Never retry a disconnected input.
+        [[ ! -t 0 ]]
+    fi
+}
+
 session() {
-    local id=$1 sh=$3 answer
+    local id=$1 sh=$3
     lock
     [[ -d $run/$id ]] || exit 1
     echo "$$" > "$run/$id/pid"
@@ -192,9 +204,10 @@ RC
             break
         fi
         unlock
-        read -r -p "Stop T3 Code and leave? [Y/n] " answer || break
-        [[ $answer == [nN]* ]] || break
+        confirm_stop && break
+        trap - INT
     done
+    trap - INT
     finish "$id"
 }
 
