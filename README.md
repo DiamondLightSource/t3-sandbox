@@ -38,6 +38,13 @@ mode requires `git config --local gc.pruneExpire never`. This retains objects
 needed by hidden worktrees and can increase disk usage. Read “Launcher
 image” in `docs/index.md` for garbage collection precautions and local builds.
 
+You can also launch from a non-Git directory of trusted clones, such as
+`~/code`. One image server covers the entire writable directory. Review the
+batch Git setup prompt. Start `t3` from the parent so the jail can write to
+all clones. **Python is shared.** `uv sync` can remove another clone's packages
+and `uv venv` can write to a host `.venv`. See “Multiple repositories” in
+`docs/index.md` for isolation with `UV_PROJECT_ENVIRONMENT` and discovery limits.
+
 Once the image beta is published, try it in a project without a devcontainer.
 
 ```sh

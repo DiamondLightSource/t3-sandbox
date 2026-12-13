@@ -3,6 +3,7 @@
 import argparse
 import fcntl
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -98,6 +99,12 @@ def clean(project: Path, record: Path, threads: bool, image: bool = False) -> in
         if image:
             # Exit 1 means the registry was absent (e.g. a non-Git folder).
             registry = f"t3-sandbox-git-{key}"
+            # Include removed or renamed children, even after recreation.
+            pattern = f"^{registry}-[0-9a-f]{{64}}$"
+            names = podman("volume", "ls", "-q", "--filter", f"name={pattern}")
+            for name in (names or "").splitlines():
+                if re.fullmatch(pattern, name):
+                    podman("volume", "rm", name)
             podman(
                 "volume",
                 "rm",

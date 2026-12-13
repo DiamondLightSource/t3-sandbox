@@ -30,6 +30,7 @@ from .engine import LABEL, adapter, container_id, inspect, podman, wait_ready
 from .image import image_plan
 from .inspection import check_inspection
 from .tools import devcontainer
+from .worktrees import setup_children
 
 SANDBOX = "5.4.0b4"
 T3 = "0.1.16"
@@ -353,14 +354,16 @@ def _launch(
                 f"podman container inspect {cid}. Only remove it manually after "
                 "confirming ownership, then retry."
             )
-        if recreate:
-            podman("rm", "-f", "-t", "5", cid)
-        else:
+        if not recreate:
             if record.read_text() != f"{cid}\n{reuse_key}":
                 raise RefusalError("Devcontainer changed. Recreate it to apply changes")
             check_inspection(plan, [data])
             stopped = not data["State"]["Running"]
             (folder / "checked").write_text(cid)
+    if plan.image and (not cid or recreate):
+        setup_children(plan)
+    if cid and recreate:
+        podman("rm", "-f", "-t", "5", cid)
     # Inspection or removing the old container can take several seconds.
     if fingerprint(plan) != digest:
         raise RefusalError("Devcontainer changed before startup. Review it again")

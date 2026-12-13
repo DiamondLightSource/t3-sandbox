@@ -1,5 +1,8 @@
 # Default image
 
+Copier’s `docker: false` is intentional. Template 5.6.0 generates a different
+application entrypoint and a competing tag publisher.
+
 Build and test from the repository root on a disposable Linux host with
 rootless Podman, user namespaces and /dev/net/tun. The smoke test uses host
 networking and loopback port 3775. All mounts are temporary.
@@ -52,12 +55,17 @@ container shell, substituting the required version, then restart.
 
 Run `uv sync` and `uv run python` for the project. Bare `python3` can resolve
 to Ubuntu's interpreter because system commands precede the writable
-`/cache/venv/bin` on PATH. The host checkout's `.venv` stays untouched.
+`/cache/venv/bin` on PATH.
 
-Worktrees in one T3 server share its environment. The cache volume survives
-recreation, but downloaded interpreters live in the container. Startup may
-need to download them again. A change of interpreter, including fallback,
-replaces the cached venv and its packages. Run `uv sync` again afterwards.
+**All clones and worktrees in one server share `/cache/venv`.** `uv sync` can
+remove other projects' packages. Set `UV_PROJECT_ENVIRONMENT` to a distinct
+absolute path per project for `uv sync` and `uv run`. Plain `uv venv` can
+write to the host checkout's `.venv`.
+
+The cache volume survives recreation, but downloaded interpreters live in
+the container. Startup may need to download them again. A change of
+interpreter, including fallback, replaces the cached venv and its packages.
+Run `uv sync` again afterwards.
 
 If `/cache/venv` is a file or a directory without `pyvenv.cfg`, startup moves
 it to `/cache/venv-recovery.XXXXXXXX/venv` and creates a new environment.

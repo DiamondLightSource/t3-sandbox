@@ -49,6 +49,42 @@ container. Automatic fallback stops on `--recreate`. Only
 `clean --image --threads` deletes T3 and its registrations. It retains the
 Python cache.
 
+### Multiple repositories
+
+Run `t3-sandbox --local-image "$image"` in a non-Git parent such as `~/code`
+with no devcontainer of its own. **Start `t3` from that parent before changing
+directories** so the jail's writable root covers all the clones.
+The parent gets one T3 server, profile and thread volume. Child devcontainers
+are ignored. **Trust everything under the
+parent.** Every agent can edit all siblings, including Git hooks, configuration
+and indexes. A separate launch inside a clone has its own T3 state.
+
+Only immediate ordinary clones with a real `.git` directory are supported.
+Launch linked checkouts separately. Child Git files block a parent launch.
+The launcher skips symlinks, folders your user cannot search (such as
+`pgdata`) and deeper repositories. **Never create T3 worktrees in
+undiscovered repositories.** Host Git pruning can delete
+their registrations and staged indexes.
+
+Each discovered clone gets a private worktree registry. On creation or
+recreation, one prompt lists the clones and asks to share the whole parent,
+create missing locks and add missing local `gc.pruneExpire never` settings.
+Conflicting values block launch. Review the precautions below. Setup can
+partially succeed and cleanup leaves those host changes in place.
+
+**All clones share `/cache/venv`.** `uv sync` can remove other projects'
+packages. For isolation, choose a different absolute path per project,
+for example `export UV_PROJECT_ENVIRONMENT=/cache/venv-myproject` before
+`uv sync` and `uv run`. Change it when switching projects. Plain `uv venv`
+can write to the host checkout's `.venv`.
+
+Close the shells and run `clean --image` before adding clones. Launch again
+to discover them, or use `--image --recreate --local-image "$image"` after
+changes. Never use worktrees in a new clone before recreation. Registry
+names depend on clone paths. Back up private work before moving,
+removing or replacing a clone and avoid reusing its path.
+`clean --image --threads` also removes registries of former children.
+
 ### Git in image mode
 
 Project devcontainers still take precedence, including in linked checkouts.
@@ -56,7 +92,8 @@ Their workspace mappings and Git behaviour are unchanged.
 
 Before using image mode in a trusted Git checkout, opt in to retaining
 unreachable objects for the entire repository. The launcher checks this
-setting and never writes it. Non-Git folders need no Git configuration.
+setting and never writes it for a standalone launch. Non-Git folders
+without child clones need no Git configuration.
 
 ```sh
 git config --local gc.pruneExpire never
