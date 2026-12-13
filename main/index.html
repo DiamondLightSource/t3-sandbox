@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>t3-sandbox &#8212; t3-sandbox 0.1.dev51+g90fde2fb8 documentation</title>
+    <title>t3-sandbox &#8212; t3-sandbox 0.1.dev59+g1b0014bf7 documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=a388c097"></script>
+    <script src="_static/documentation_options.js?v=80aa550d"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -55,7 +55,7 @@
     <link rel="icon" href="_static/dls-logo.svg"/>
     <link rel="index" title="Index" href="genindex.html" />
     <link rel="search" title="Search" href="search.html" />
-    <link rel="next" title="Migrate a T3 project from claude-sandbox" href="migration.html" />
+    <link rel="next" title="Threat model" href="threat-model.html" />
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="color-scheme" content="light dark"/>
   <meta name="docsearch:language" content="en"/>
@@ -149,6 +149,13 @@
 <nav>
   <ul class="bd-navbar-elements navbar-nav">
     
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="threat-model.html">
+    Threat model
+  </a>
+</li>
+
+
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="migration.html">
     Migrate a T3 project from claude-sandbox
@@ -287,6 +294,13 @@
   <ul class="bd-navbar-elements navbar-nav">
     
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="threat-model.html">
+    Threat model
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="migration.html">
     Migrate a T3 project from claude-sandbox
   </a>
@@ -405,10 +419,21 @@ in a project’s devcontainer or a dedicated image. It is independent of T3 Code
 <p>Use Linux with uv and rootless Podman. Project devcontainers must run as
 root on Debian or Ubuntu. For the window you also need a local display and Chrome, Chromium
 or Edge. Set <code class="docutils literal notranslate"><span class="pre">T3_SANDBOX_BROWSER</span></code> to choose the executable.</p>
-<p>From the <strong>project directory</strong>, run:</p>
-<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>run<span class="w"> </span>--project<span class="w"> </span>/path/to/t3-sandbox<span class="w"> </span>t3-sandbox
+<p><strong>Use only trusted projects, images and agents.</strong> Even in a standalone clone,
+agents can edit <code class="docutils literal notranslate"><span class="pre">.git</span></code> hooks and configuration that host Git or an IDE may
+later execute. All projects and agents share writable login and startup
+state in <code class="docutils literal notranslate"><span class="pre">~/.config/terminal-config</span></code>. Changes can affect other sessions and
+host tools that use it. See the threat model in <code class="docutils literal notranslate"><span class="pre">docs/threat-model.md</span></code>.</p>
+<p>Install once from a trusted checkout. Keep the launcher and its Python
+environment outside every writable bind, including the <strong>parent</strong> directory
+mounted by many DLS projects. Then launch from the project directory.</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--link-mode<span class="o">=</span>copy<span class="w"> </span>/trusted/t3-sandbox
+<span class="nb">cd</span><span class="w"> </span>/path/to/project
+t3-sandbox
 </pre></div>
 </div>
+<p>After reviewing an update, repeat the install command with <code class="docutils literal notranslate"><span class="pre">--reinstall</span></code>.
+This installs from the package metadata without enforcing the development lockfile.</p>
 <p>Review the devcontainer, especially host commands, mounts and builds, before
 approving. A missing, unsupported or declined configuration selects the
 launcher image. Use <code class="docutils literal notranslate"><span class="pre">--image</span></code> to skip project configuration altogether.
@@ -418,10 +443,10 @@ In a trusted Git checkout, image mode requires
 <code class="docutils literal notranslate"><span class="pre">git</span> <span class="pre">config</span> <span class="pre">--local</span> <span class="pre">gc.pruneExpire</span> <span class="pre">never</span></code>. This retains objects needed by
 hidden worktrees and can increase disk usage. See “Launcher image” in
 <code class="docutils literal notranslate"><span class="pre">docs/index.md</span></code> for build instructions and garbage collection precautions.</p>
-<p><strong>The shell is outside the jail.</strong> Anything you run there, including code an
-agent changed, has the container’s rights. The installed <code class="docutils literal notranslate"><span class="pre">claude</span></code>, <code class="docutils literal notranslate"><span class="pre">codex</span></code>,
-<code class="docutils literal notranslate"><span class="pre">pi</span></code> and <code class="docutils literal notranslate"><span class="pre">t3</span></code> commands run jailed. In the shell, run <code class="docutils literal notranslate"><span class="pre">t3</span></code> to start T3 Code
-in the background. Pair in the confined window using the terminal code.
+<p><strong>The root shell and automatic lifecycle hooks are outside the jail.</strong>
+Anything you run there, including code an agent changed, has the container’s
+rights. The installed <code class="docutils literal notranslate"><span class="pre">claude</span></code>, <code class="docutils literal notranslate"><span class="pre">codex</span></code>, <code class="docutils literal notranslate"><span class="pre">pi</span></code> and <code class="docutils literal notranslate"><span class="pre">t3</span></code> commands run jailed.
+In the shell, run <code class="docutils literal notranslate"><span class="pre">t3</span></code> to start T3 Code in the background. Pair in the confined window using the terminal code.
 Keep the code and the container’s <code class="docutils literal notranslate"><span class="pre">/run/user/t3-sandbox/t3.log</span></code> private.
 Claude, Codex and Pi share the T3 jail and can access each other’s settings
 and logins. You may need to enable Pi in T3 Code’s settings too.</p>
@@ -469,10 +494,13 @@ Use <code class="docutils literal notranslate"><span class="pre">window</span> <
 <code class="docutils literal notranslate"><span class="pre">--image</span></code>, these commands always target project mode.</p>
 <p>Close all project shells before recreating or cleaning. Both operations lose
 manual installs. The window checks that the project container owns the port.
-Clicked web links may open in your usual browser, so check where they lead.</p>
+<strong>Any genuine click</strong>, even on an unrelated control, can let the page open
+an address of its choice in your usual browser with your network access
+and logins.</p>
 <p>The window, its link handling and their tests are adapted from
 <a class="reference external" href="https://github.com/DiamondLightSource/claude-sandbox">claude-sandbox</a>
 under Apache-2.0. You don’t need that package on the host.</p>
+<p>Read the <a class="reference internal" href="threat-model.html"><span class="std std-doc">threat model</span></a> before approving a project.</p>
 <section id="launcher-image">
 <h2>Launcher image<a class="headerlink" href="#launcher-image" title="Link to this heading">#</a></h2>
 <p>Build from a trusted checkout containing the runtime Dockerfile from #7.
@@ -481,12 +509,22 @@ image settings for this mode.</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>podman<span class="w"> </span>build<span class="w"> </span>--ignorefile<span class="w"> </span>Dockerfile.dockerignore<span class="w"> </span>--target<span class="w"> </span>runtime<span class="w"> </span>-t<span class="w"> </span>localhost/t3-sandbox:test<span class="w"> </span>.
 <span class="nv">image</span><span class="o">=</span><span class="k">$(</span>podman<span class="w"> </span>image<span class="w"> </span>inspect<span class="w"> </span>--format<span class="w"> </span><span class="s1">'{{.Id}}'</span><span class="w"> </span>localhost/t3-sandbox:test<span class="k">)</span>
 <span class="nb">cd</span><span class="w"> </span>/path/to/project
-uv<span class="w"> </span>run<span class="w"> </span>--project<span class="w"> </span>/path/to/t3-sandbox<span class="w"> </span>t3-sandbox<span class="w"> </span>--image<span class="w"> </span>--local-image<span class="w"> </span><span class="s2">"</span><span class="nv">$image</span><span class="s2">"</span>
+t3-sandbox<span class="w"> </span>--image<span class="w"> </span>--local-image<span class="w"> </span><span class="s2">"</span><span class="nv">$image</span><span class="s2">"</span>
 </pre></div>
 </div>
 <p>Omit <code class="docutils literal notranslate"><span class="pre">--image</span></code> to try the project first. Answering no, a missing configuration
-or a pre-approval configuration refusal selects the image. Approval requires
-a terminal. A configuration read error or timeout stops the launch, as do
+or an unsupported project option selects the image. Invalid environment
+settings, engine endpoints and reserved jail variables (<code class="docutils literal notranslate"><span class="pre">CLAUDE_SANDBOX_*</span></code>,
+<code class="docutils literal notranslate"><span class="pre">IS_SANDBOX</span></code>, <code class="docutils literal notranslate"><span class="pre">IS_SANDBOX_AGENT</span></code>) stop discovery. The same applies to
+<code class="docutils literal notranslate"><span class="pre">runArgs</span></code> mentioning a reserved variable or <code class="docutils literal notranslate"><span class="pre">--env-file</span></code>. Discovery cannot
+check policies inside Dockerfiles, Compose services or images it skips.
+Image mode ignores project restrictions, including <code class="docutils literal notranslate"><span class="pre">CLAUDE_SANDBOX_NO_FORGE</span></code>.</p>
+<p>To keep the jail from mounting the usual GitHub and GitLab credential
+directories, put <code class="docutils literal notranslate"><span class="pre">no-forge</span></code> on its own line in the trusted container
+image’s <code class="docutils literal notranslate"><span class="pre">/etc/claude-sandbox.conf</span></code>. Verify the setting in the image before
+removing the project variable. Check other shared login files separately.
+Do not switch to an image without equivalent restrictions.</p>
+<p>Approval requires a terminal. A configuration read error or timeout stops the launch, as do
 build, inspection and startup failures. Use <code class="docutils literal notranslate"><span class="pre">--image</span></code> to skip discovery.
 The launcher generates a private configuration outside the checkout. Both
 the workspace and workdir use the canonical host path. Choose a folder
@@ -528,8 +566,8 @@ has no HEAD or gitdir. Leave it in place while using the container.</p>
 directions and checks the host worktree list. Each launch asks before sharing
 the common <code class="docutils literal notranslate"><span class="pre">.git</span></code> directory and binding back just this checkout’s registration.
 <strong>Agents can change shared hooks, refs, Git configuration and the main index.</strong>
-Host Git commands can later run those hooks. Use a standalone clone if
-you cannot grant that access.</p>
+A standalone clone limits the impact to its own Git metadata. In either
+case host Git and IDEs can execute commands configured by agents.</p>
 <p>Do not move or replace checkouts or Git metadata while containers use
 them. If you initialise Git in a running non-Git folder, set the retention
 policy and recreate the container before using worktrees.</p>
@@ -551,8 +589,10 @@ than <code class="docutils literal notranslate"><span class="pre">stop</span></c
 <p>Each shell starts the merged <code class="docutils literal notranslate"><span class="pre">postAttachCommand</span></code> hooks in the background.
 They have no terminal input, their output is discarded and they have five
 minutes in total. Check these commands independently if setup is incomplete.
-T3 startup waits up to a minute for the readiness message. If the port was
-taken after launch, close the shells and relaunch with a different port.</p>
+T3 startup waits up to a minute for the readiness message. Stopping a
+timed-out server also deletes its private log, including diagnostics and
+any pairing code. If the port was taken after launch, close the shells and
+relaunch with a different port.</p>
 <p>If the launcher was killed with <code class="docutils literal notranslate"><span class="pre">SIGKILL</span></code>, its server may still own the old
 port. Relaunch without <code class="docutils literal notranslate"><span class="pre">--port</span></code> and run <code class="docutils literal notranslate"><span class="pre">t3</span> <span class="pre">stop</span></code> in the new shell.
 If an orphan shell prevents last-shell shutdown, save your work, close all
@@ -573,8 +613,9 @@ Volume deletion requires the recorded container to still exist.</p>
 <p>The browser has its own network namespace. It can reach the local T3 Code
 server through a relay. If the listening socket changes, the relay stops.
 The window refuses downloads and external protocol handlers.</p>
-<p>Each user click can pass at most one HTTP or HTTPS address to the desktop
-browser. That browser has your usual network access and logins. If no
+<p>Any trusted click can pass at most one page-selected HTTP or HTTPS address
+to the desktop browser, even if the control looks unrelated to navigation.
+That browser has your usual network access and logins. If no
 opener is available, copy the address and check it before opening it.</p>
 <div class="toctree-wrapper compound">
 </div>
@@ -612,9 +653,9 @@ approval on every launch. Dockerfile and Feature builds require approval when
 creating or recreating a container. Reuse blocks builds.
 The launcher records approvals under <code class="docutils literal notranslate"><span class="pre">~/.local/state/t3-sandbox/approvals</span></code>.
 Unless there is a host command, it remembers explicit declines until the
-resolved configuration, devcontainer files or Dockerfile change. Remove the
-project’s approval record to choose again. Declining a rebuild leaves any
-matching approval for ordinary reuse intact.</p>
+resolved configuration, devcontainer files, Feature lockfile or Dockerfile
+change. Remove the project’s approval record to choose again. Declining a
+rebuild leaves any matching approval for ordinary reuse intact.</p>
 <p>Host initialization and builds can run before inspection. Only approve trusted
 commands, build contexts and Features. The CLI passes through a Podman adapter
 that creates and inspects the container before starting its entrypoint or
@@ -633,9 +674,12 @@ into the image. The reuse check does not track those inputs.</p>
 <p><strong>Recreation removes the old container and manual installs before building</strong>,
 even if the replacement fails. The T3 volume survives. A failed reuse leaves
 an already running container alone.</p>
-<p>An existing Feature lockfile is frozen. If it no longer matches the requested
-Features, review those changes and regenerate the lockfile using the project’s
-devcontainer CLI workflow before retrying. Provisioning never updates it.</p>
+<p>The launcher fingerprints and freezes an existing Feature lockfile beside
+the configuration, either <code class="docutils literal notranslate"><span class="pre">.devcontainer/devcontainer-lock.json</span></code> or
+<code class="docutils literal notranslate"><span class="pre">.devcontainer-lock.json</span></code>. Adding, editing or removing it invalidates approval.
+Without a lockfile, Feature resolution can change between builds. Review
+transitive Features too. Regenerate stale locks with the project’s devcontainer
+CLI workflow and recreate to apply changes. Provisioning never writes the lock.</p>
 <p>Startup times out after 20 minutes by default. Installation has a separate
 15-minute limit. Errors identify the stage and hide potentially sensitive
 command output. Hangup and termination interrupt startup and trigger cleanup.
@@ -656,11 +700,11 @@ removing it manually. Keep the inspection output private.</p>
                   
 <div class="prev-next-area">
     <a class="right-next"
-       href="migration.html"
+       href="threat-model.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">Migrate a T3 project from claude-sandbox</p>
+        <p class="prev-next-title">Threat model</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>
