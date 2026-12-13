@@ -18,16 +18,26 @@ migration
 contributing
 ```
 
-## Devcontainer checks under development
+## Provision a project devcontainer
 
-The Python launcher modules can read a project with the devcontainer CLI,
-prepare an override in memory and ask for approval. They leave project files
-alone. Only root containers with a single image or Dockerfile are supported.
+On Linux with uv and rootless Podman, call
+`t3_sandbox.container.provision(project)` with a `pathlib.Path`. It returns the
+container ID and remote workspace as `.id` and `.workspace`. The package brings
+Node 24.19.0 and downloads the checksum-pinned devcontainer CLI 0.92.0 from npm
+on first use. The override is temporary. Project configuration stays unchanged.
+
+Use a root Debian or Ubuntu container with a single image or Dockerfile.
+The default workspace mount includes only the selected project folder.
+For a subdirectory of a Git repository, the parent repository's `.git`
+is outside that mount. Feature builds have only been tested with simulated
+Podman. Verify them on a disposable project before relying on them.
+
 Discovery checks `.devcontainer/devcontainer.json` and `.devcontainer.json`.
-Named subdirectories, GPU requests, nested mount targets and extra mount
-options are unsupported. Use simple binds or named volumes with type, source
-and target. The override uses host networking, tun, disabled SELinux labels, an unmasked
-`/proc`, the shared terminal login and a per-project T3 volume.
+Project paths containing `=`, named subdirectories, GPU requests, nested
+mount targets and extra mount options are unsupported. Use simple binds or
+named volumes with type, source and target. The override uses host networking,
+tun, disabled SELinux labels, an unmasked `/proc`, the shared terminal login
+and a per-project T3 volume.
 
 Review host binds carefully, especially a workspace that includes sibling
 projects. If the parent directory is mounted, keep the project in a subfolder
@@ -35,19 +45,50 @@ such as `~/code/project` to avoid mounting your whole home directory.
 Symlinks in `.devcontainer` are unsupported.
 
 Read `initializeCommand` and the scripts it runs before approving. Scripts
-outside `.devcontainer` can change without a configuration change. Resolved
-arguments may contain secrets. The prompt hides complex shell commands and
-shows simple command names, build paths and environment key names. Changes
-during review require a fresh read. Host commands always require a terminal
-prompt, even when the configuration matches the last approval. Other explicit
-answers are remembered under `~/.local/state/t3-sandbox/approvals`
-until the resolved configuration, devcontainer files or Dockerfile change.
-Remove the project's record to choose again.
+outside `.devcontainer` can change without a configuration change. Avoid
+editing the project during startup. The final approval check runs just before
+the CLI starts and cannot catch later edits.
 
-These checks do not launch a container. The lifecycle must keep project code
-and entrypoints stopped until it has checked the created container with
-`check_inspection` against the approved plan. Inspection cannot undo a host
-command or build, or verify what a named volume contains. Unexpected mounts,
-including extra volumes declared by an image, fail inspection. Both the container
-user and the effective remote user must be root. A nonempty project
-`remoteUser` overrides the last value in image metadata.
+Resolved arguments may contain secrets. The prompt hides complex commands and
+shows simple command names, build paths and environment key names. Changes
+during review require a fresh read. Host commands require terminal
+approval on every launch. Dockerfile and Feature builds require approval when
+creating or recreating a container. Reuse blocks builds.
+The launcher records approvals under `~/.local/state/t3-sandbox/approvals`.
+Unless there is a host command, it remembers explicit declines until the
+resolved configuration, devcontainer files or Dockerfile change. Remove the
+project's approval record to choose again. Declining a rebuild leaves any
+matching approval for ordinary reuse intact.
+
+Host initialization and builds can run before inspection. Only approve trusted
+commands, build contexts and Features. The CLI passes through a Podman adapter
+that creates and inspects the container before starting its entrypoint or
+running create and start hooks. Provisioning skips `postAttachCommand`.
+That hook belongs to shell attachment. Unexpected mounts, including extra
+volumes declared by an image, fail inspection. Inspection cannot verify the
+contents of named volumes. Both the container user and effective remote user must be root. A
+nonempty project `remoteUser` overrides the last value in image metadata.
+
+Provisioning installs claude-sandbox 5.4.0b4 and T3 Code 0.1.16 inside the
+container, copying uv and uvx if missing. It fills missing global Git identity
+from the host project. Changes to `remoteEnv` or generated files such as
+`.devcontainer/.env` can trigger another approval without forcing a rebuild.
+
+Use `provision(project, recreate=True)` for Dockerfile changes or any
+resolved configuration change except `remoteEnv`, including editor settings. Also recreate after editing local Features or files copied
+into the image. The reuse check does not track those inputs.
+
+**Recreation removes the old container and manual installs before building**,
+even if the replacement fails. The T3 volume survives. A failed reuse leaves
+an already running container alone.
+
+An existing Feature lockfile is frozen. If it no longer matches the requested
+Features, review those changes and regenerate the lockfile using the project's
+devcontainer CLI workflow before retrying. Provisioning never updates it.
+
+Startup times out after 20 minutes by default. Installation has a separate
+15-minute limit. Errors identify the stage and hide potentially sensitive
+command output. Hangup and termination interrupt startup and trigger cleanup.
+If an unrecognised container blocks startup, inspect the reported ID locally
+with `podman container inspect ID`. Verify its project label and mounts before
+removing it manually. Keep the inspection output private.
