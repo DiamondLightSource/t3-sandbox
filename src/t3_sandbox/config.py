@@ -271,7 +271,9 @@ def prepare(project: Path, file: Path, config: Config, *, image: bool = False) -
     mounts = [m for m in mounts if m["target"] not in (LOGIN, STATE)]
     if not image and any(
         m["type"] == "volume"
-        and m["source"].startswith(("t3-sandbox-image-", "t3-sandbox-cache-image-"))
+        and m["source"].startswith(
+            ("t3-sandbox-image-", "t3-sandbox-cache-image-", "t3-sandbox-git-image-")
+        )
         for m in mounts
     ):
         raise RefusalError("Launcher image volumes are private")

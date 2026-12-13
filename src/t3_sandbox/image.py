@@ -1,14 +1,13 @@
 """Build a launcher-owned devcontainer without consulting project configuration."""
 
 import json
-import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
 from .config import Config, Plan, RefusalError, prepare, project_key
 from .engine import podman
+from .worktrees import linked_admin, private_registry
 
 
 def local_image(value: str | None) -> str:
@@ -25,69 +24,10 @@ def local_image(value: str | None) -> str:
     return image
 
 
-def common_git(project: Path) -> Path | None:
-    """Accept only Git's standard absolute linked-checkout layout, both ways."""
-    dot = project / ".git"
-    error = RefusalError(
-        "Cannot verify linked Git checkout. Use a standalone clone or repair "
-        "its absolute worktree registration on the host."
-    )
-    if dot.is_symlink() or (dot / "commondir").exists():
-        raise error
-    if not dot.exists() or dot.is_dir():
-        return None
-    try:
-        if not dot.is_file():
-            raise error
-        entry = dot.read_text().removesuffix("\n")
-        admin = Path(entry.removeprefix("gitdir: "))
-        common = admin.parent.parent
-        if (
-            entry != f"gitdir: {admin}"
-            or not admin.is_absolute()
-            or admin.parent.name != "worktrees"
-            or common.name != ".git"
-            or admin.resolve(strict=True) != admin
-            or common.is_relative_to(project)
-            or project.is_relative_to(common)
-            or common.stat().st_uid != os.getuid()
-            or not (admin / "HEAD").is_file()
-            or (admin / "HEAD").is_symlink()
-            or (common / "commondir").exists()
-        ):
-            raise error
-        for name, expected in (("commondir", "../.."), ("gitdir", str(dot))):
-            file = admin / name
-            if (
-                file.is_symlink()
-                or not file.is_file()
-                or file.read_text().removesuffix("\n") != expected
-            ):
-                raise error
-        # Ignore inherited GIT_DIR, Git config overrides and the caller's cwd.
-        listing = subprocess.run(
-            ["git", "--git-dir", str(common), "worktree", "list", "--porcelain", "-z"],
-            cwd="/",
-            env={
-                "PATH": os.defpath,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_GLOBAL": "/dev/null",
-            },
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            check=True,
-            timeout=10,
-        ).stdout
-        if b"worktree " + bytes(project) not in listing.split(b"\0"):
-            raise error
-    except (OSError, UnicodeError, subprocess.SubprocessError, RuntimeError):
-        raise error from None
-    return common
-
-
 def image_plan(project: Path, folder: Path, value: str | None) -> Plan:
     image = local_image(value)
-    common = common_git(project)
+    admin = linked_admin(project)
+    common = admin.parent.parent if admin else None
     # Same-path binds must not replace the image startup tools, readiness
     # marker or the jail's private paths.
     system = "bin sbin lib lib64 dev etc proc sys usr opt run root".split()
@@ -127,11 +67,11 @@ def image_plan(project: Path, folder: Path, value: str | None) -> Plan:
             raise RefusalError("Shared Git access requires a terminal")
         print(
             f"Share {ascii(str(common))} with the container and jailed agents? "
-            "They can change hooks, refs, config and indexes for ALL checkouts, "
+            "They can change shared hooks, refs, config and the main index, "
             "including hooks later run on the host."
         )
         if input("Share Git metadata? [y/N] ").strip().lower() not in ("y", "yes"):
             raise RefusalError("Shared Git access declined. Use a standalone clone")
-        if common_git(project) != common:
+        if linked_admin(project) != admin:
             raise RefusalError("Git registration changed during approval")
-    return plan
+    return private_registry(plan, admin)

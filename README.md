@@ -47,6 +47,8 @@ Use these options with the same host command in the same project directory.
 | `clean --threads` | Also delete the T3 volume, including uncommitted worktrees, after confirmation. After plain `clean`, launch again first |
 
 Image and project containers have separate threads, worktrees and saved ports.
+Image recreation requires `--image --recreate`. Use unique Git branches across
+checkouts because image containers cannot see other worktree registrations.
 Use `window --image` and `clean --image` after an image fallback. Without
 `--image`, these commands always target project mode.
 

@@ -85,7 +85,12 @@ def clean(project: Path, record: Path, threads: bool, image: bool = False) -> in
     podman("rm", "-f", "-t", "5", cid)
     record.unlink()
     if threads:
-        podman("volume", "rm", f"t3-sandbox-{project_key(project, image)}")
+        key = project_key(project, image)
+        podman("volume", "rm", f"t3-sandbox-{key}")
+        if image:
+            # Non-Git folders have no registry. Never leave stale registrations
+            # to be picked up by a fresh T3 volume.
+            podman("volume", "rm", "--ignore", f"t3-sandbox-git-{key}")
     else:
         print("Removed the project container. Kept T3 threads and worktrees.")
     return 0
@@ -114,13 +119,16 @@ def launch(project: Path, args: argparse.Namespace) -> int:
         for name in (".devcontainer/devcontainer.json", ".devcontainer.json")
     ):
         reason = "no project devcontainer"
-    elif (project / ".git").is_file() or (project / ".git").is_symlink():
-        reason = "linked Git metadata needs a verified same-path mount"
     else:
         try:
             return _mode(project, args, state, browser, False)
         except (DeclinedError, UnsupportedError) as error:
             reason = str(error)
+    if args.recreate and not image:
+        raise RefusalError(
+            f"{reason}. To replace the image container, use --image --recreate "
+            "with --local-image ID."
+        )
     print(f"Using the launcher image ({reason}).", flush=True)
     return _mode(project, args, state, browser, True)
 

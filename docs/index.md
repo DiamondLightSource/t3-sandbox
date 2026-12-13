@@ -24,25 +24,42 @@ Startup waits up to five minutes for a marker matching the current PID
 namespace and Tini start time.
 Set your host Git name and email before launching.
 
-Each checkout has its own image container, T3 volume and Python cache.
-Use `uv sync` and `uv run python` in the shell. Recreation keeps both
-volumes but Python changes can replace the virtual environment.
-Use `--image --recreate --local-image "$image"` after changing the image ID.
-Even `clean --image --threads` retains the Python cache.
+Each image checkout keeps T3, Python cache and Git worktree registrations
+in separate volumes. Use `uv sync` and `uv run python` in the shell. Recreation
+keeps the volumes but Python changes can replace the virtual environment.
+Specify `--image --recreate --local-image "$image"` to replace an image
+container. Automatic fallback stops on `--recreate`. Only
+`clean --image --threads` deletes T3 and its registrations. It retains the
+Python cache.
 
-Linked checkouts use image mode. Standard absolute Git worktree registrations
-require a separate confirmation every launch. The launcher checks both Git
-pointers and the host worktree list. It shares only the common `.git`
-directory alongside the checkout, at the same paths in the container.
-**All agents can change shared hooks, refs, indexes and Git configuration.**
-Host Git commands can later execute those hooks. Use a standalone clone
-if you cannot grant that access or the mapping is unsupported.
+### Git in image mode
 
-On a disposable rootless Podman host with an empty login directory, run
-`T3_TEST_IMAGE_ID="$image" uv run pytest tests/image_host.py` from the launcher
-checkout to exercise two linked checkouts and reopen an edited Git worktree
-under the T3 volume after recreation. Check actual T3 thread reopening and
-uncommitted edits separately in the window.
+Project devcontainers still take precedence, including in linked checkouts.
+Their workspace mappings and Git behaviour are unchanged. In image mode,
+the launcher hides host siblings under a private `.git/worktrees` volume
+so that `git worktree prune` on either side cannot remove unseen registrations.
+In a main checkout, approve creation of `.git/worktrees/.t3-sandbox/locked`
+once. This keeps host prune from removing an empty mount point. The marker
+has no HEAD or gitdir. Leave it in place while using the container.
+
+For a linked checkout, the launcher verifies absolute Git pointers in both
+directions and checks the host worktree list. Each launch asks before sharing
+the common `.git` directory and binding back just this checkout's registration.
+**Agents can change shared hooks, refs, Git configuration and the main index.**
+Host Git commands can later run those hooks. Use a standalone clone if
+you cannot grant that access.
+
+Git cannot detect a branch checked out in a hidden worktree. Use unique
+branch names across the host and containers. Commit before pruning objects
+or running aggressive garbage collection. Do not move or replace checkouts
+or Git metadata while containers use them. If you initialise Git in a running
+non-Git folder, recreate the container before using worktrees.
+
+On a disposable rootless Podman host run
+`T3_TEST_IMAGE_ID="$image" uv run --locked pytest tests/image_host.py` from
+the launcher checkout. The amd64 image job runs this after the smoke test.
+It checks pruning and staged edits under the T3 profile across recreation.
+Check actual T3 thread reopening separately in the window.
 
 ## Shell attachment
 

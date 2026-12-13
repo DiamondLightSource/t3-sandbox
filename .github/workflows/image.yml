@@ -38,6 +38,13 @@ jobs:
             --build-arg IMAGE_VERSION="$version" --build-arg IMAGE_REVISION="$GITHUB_SHA" -t "$IMAGE" .
           test "$(podman image inspect --format '{{.Architecture}}' "$IMAGE")" = "${{ matrix.arch }}"
           bash container/smoke.sh
+      - uses: astral-sh/setup-uv@v10.3.2
+        if: matrix.arch == 'amd64'
+      - name: Check launcher worktree pruning and recreation
+        if: matrix.arch == 'amd64'
+        run: |
+          image_id=$(podman image inspect --format '{{.Id}}' "$IMAGE")
+          T3_TEST_IMAGE_ID="$image_id" uv run --locked pytest tests/image_host.py
       - name: Save tested image for release
         if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag'
         run: podman save -o image.tar "$IMAGE"

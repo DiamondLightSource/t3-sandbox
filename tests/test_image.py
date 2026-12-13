@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from t3_sandbox import cli, container, engine, image, session
+from t3_sandbox import cli, container, engine, image, session, worktrees
 from t3_sandbox.approval import fingerprint
 from t3_sandbox.config import Plan, RefusalError, prepare, project_key
 
@@ -34,9 +34,15 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.mark.parametrize(
-    "mode", ["missing", "forced", "refused", "declined", "approved"]
+    "mode",
+    ["missing", "forced", "refused", "declined", "approved", "gitfile", "symlink"],
 )
 def test_selection(project: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    approved = mode in ("approved", "gitfile", "symlink")
+    if mode == "gitfile":
+        (project / ".git").write_text("gitdir: /not-visible")
+    if mode == "symlink":
+        (project / ".git").symlink_to("unavailable")
     file = project / ".devcontainer.json"
     if mode != "missing":
         file.write_text('{"image":"rejected"}')
@@ -44,7 +50,7 @@ def test_selection(project: Path, monkeypatch: pytest.MonkeyPatch, mode: str) ->
     monkeypatch.setattr(cli, "preflight", Mock())
     monkeypatch.setattr(cli, "choose_port", Mock(return_value=4567))
     monkeypatch.setattr(cli.shutil, "which", Mock(return_value="/bin/tool"))
-    monkeypatch.setattr(sys, "stdin", Terminal("yes" if mode == "approved" else "no"))
+    monkeypatch.setattr(sys, "stdin", Terminal("yes" if approved else "no"))
     monkeypatch.setattr(sys, "stdout", Terminal())
     monkeypatch.setattr(container.os, "getuid", lambda: 1000)
     monkeypatch.setattr(container, "devcontainer", Mock(return_value=[]))
@@ -79,7 +85,7 @@ def test_selection(project: Path, monkeypatch: pytest.MonkeyPatch, mode: str) ->
     def up(
         command: list[str], plan: Plan, folder: Path, timeout: float
     ) -> container.Container:
-        assert plan.image == (mode != "approved")
+        assert plan.image == (not approved)
         if plan.image:
             assert plan.file.parent == folder and not folder.is_relative_to(project)
             assert "rejected" not in json.dumps(plan.override)
@@ -107,14 +113,18 @@ def test_selection(project: Path, monkeypatch: pytest.MonkeyPatch, mode: str) ->
         local_image=IMAGE,
         port=None,
     )
+    if mode in ("refused", "declined"):
+        args.recreate = True
+        with pytest.raises(RefusalError, match="--image --recreate"):
+            cli.launch(project, args)
+        args.recreate = False
+        monkeypatch.setattr(sys, "stdin", Terminal("no"))
     assert cli.launch(project, args) == 0
     state = Path.home() / ".local/state/t3-sandbox/approvals"
-    key = project_key(project, mode != "approved")
+    key = project_key(project, not approved)
     assert (state / (key + ".port")).read_text() == "4567"
     assert (state / (key + ".container")).read_text().startswith(CID)
-    assert not (
-        state / (project_key(project, mode == "approved") + ".container")
-    ).exists()
+    assert not (state / (project_key(project, approved) + ".container")).exists()
 
 
 def test_private_config(
@@ -202,7 +212,7 @@ def test_worktrees(
         git("worktree", "add", "-q", str(checkout))
         (checkout / name).touch()
         git("-C", str(checkout), "add", name)
-        assert image.common_git(checkout) == common
+        assert worktrees.linked_admin(checkout) == common / "worktrees" / name
         monkeypatch.setattr(sys, "stdin", StringIO("yes"))
         with pytest.raises(RefusalError, match="terminal"):
             image.image_plan(checkout, tmp_path, IMAGE)
@@ -218,23 +228,26 @@ def test_worktrees(
         assert {m["source"] for m in plan.mounts if m["type"] == "bind"} == {
             str(checkout),
             str(common),
+            str(common / "worktrees" / name),
             str(Path.home() / ".config/terminal-config"),
         }
+        bind = next(a for a in plan.override["runArgs"] if a.startswith("--volume="))
+        worktrees.check_registry(plan, [bind.removeprefix("--volume=")])
         plans.append(plan)
     assert plans[0].identity != plans[1].identity
     volumes = [
         {m["source"] for m in plan.mounts if m["type"] == "volume"} for plan in plans
     ]
-    assert len(volumes[0] | volumes[1]) == 4
+    assert len(volumes[0] | volumes[1]) == 6
     for plan in plans:
         assert git("-C", str(plan.project), "ls-files") == plan.project.name
     with monkeypatch.context() as patch:
         patch.setattr(subprocess, "run", Mock(return_value=Mock(stdout=b"")))
         with pytest.raises(RefusalError, match="verify"):
-            image.common_git(plans[0].project)
+            worktrees.linked_admin(plans[0].project)
     (plans[0].project / ".git").write_bytes((plans[1].project / ".git").read_bytes())
     with pytest.raises(RefusalError, match="verify"):
-        image.common_git(plans[0].project)
+        worktrees.linked_admin(plans[0].project)
 
 
 def test_image_gate(
@@ -311,7 +324,8 @@ def test_image_actions(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     args.threads = True
     monkeypatch.setattr(sys, "stdin", Terminal("delete"))
     assert cli.launch(project, args) == 0
-    podman.assert_called_with("volume", "rm", "t3-sandbox-" + key)
+    podman.assert_any_call("volume", "rm", "t3-sandbox-" + key)
+    podman.assert_called_with("volume", "rm", "--ignore", "t3-sandbox-git-" + key)
     assert project_record.exists()
 
 
@@ -365,3 +379,89 @@ def test_project_cannot_use_image_volumes(project: Path, tmp_path: Path) -> None
                     plan.file,
                     {"image": "other", "mounts": [dict(mount, target="/other")]},
                 )
+
+
+def test_main_registry(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-C", str(project), *args], text=True
+        ).strip()
+
+    git("init", "-q")
+    git(
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "initial",
+        "--allow-empty",
+    )
+    registry = project / ".git/worktrees"
+    monkeypatch.setattr(sys, "stdin", Terminal("no"))
+    monkeypatch.setattr(sys, "stdout", Terminal())
+    with pytest.raises(RefusalError, match="declined"):
+        image.image_plan(project, tmp_path, IMAGE)
+    assert not registry.exists()
+    monkeypatch.setattr(sys, "stdin", Terminal("yes"))
+    plan = image.image_plan(project, tmp_path, IMAGE)
+    assert image.image_plan(project, tmp_path, IMAGE).mounts == plan.mounts
+    mount = plan.mounts[-1]
+    assert mount["target"] == str(registry)
+    bind = f"{mount['source']}:{registry}:nocopy"
+    assert f"--volume={bind}" in plan.override["runArgs"]
+    before = git("worktree", "list", "--porcelain")
+    ino = registry.stat().st_ino
+    git("worktree", "prune", "--expire=now")
+    assert registry.stat().st_ino == ino
+    assert git("worktree", "list", "--porcelain") == before
+    worktrees.check_registry(plan, [bind])
+    with pytest.raises(RefusalError, match="private Git"):
+        worktrees.check_registry(plan, [bind.removesuffix(":nocopy")])
+    # Exercise both views with real Git, switching directories here in lieu
+    # of the nested mounts used by the rootless host test.
+    peer = tmp_path / "peer"
+    git("worktree", "add", "-q", str(peer))
+    (peer / "staged").write_text("peer")
+    git("-C", str(peer), "add", "staged")
+    host = tmp_path / "host"
+    private = tmp_path / "private"
+    registry.rename(host)
+    tree = tmp_path / "tree"
+    git("worktree", "add", "--detach", "-q", str(tree))
+    (tree / "staged").write_text("T3")
+    git("-C", str(tree), "add", "staged")
+    (tree / "staged").write_text("edited")
+    peer.rename(tmp_path / "hidden-peer")
+    git("worktree", "prune")
+    registry.rename(private)
+    host.rename(registry)
+    (tmp_path / "hidden-peer").rename(peer)
+    tree.rename(tmp_path / "hidden-tree")
+    git("worktree", "prune")
+    assert git("-C", str(peer), "show", ":staged") == "peer"
+    registry.rename(host)
+    private.rename(registry)
+    (tmp_path / "hidden-tree").rename(tree)
+    assert git("-C", str(tree), "show", ":staged") == "T3"
+    assert (tree / "staged").read_text() == "edited"
+
+
+def test_git_mount_symlinks(project: Path, tmp_path: Path) -> None:
+    dot = project / ".git"
+    dot.mkdir()
+    target = tmp_path / "other"
+    target.mkdir()
+    registry = dot / "worktrees"
+    registry.symlink_to(target)
+    with pytest.raises(RefusalError, match="mount point"):
+        image.image_plan(project, tmp_path, IMAGE)
+    registry.unlink()
+    registry.mkdir()
+    (registry / ".t3-sandbox").symlink_to(target)
+    with pytest.raises(RefusalError, match="lock directory"):
+        image.image_plan(project, tmp_path, IMAGE)
+    assert not list(target.iterdir())

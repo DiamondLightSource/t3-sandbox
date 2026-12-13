@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import cast
 
 from .config import Config, Plan, RefusalError, check_socket
+from .worktrees import check_registry
 
 
 def _check_users(plan: Plan, config: Config) -> None:
@@ -109,5 +110,7 @@ def check_inspection(plan: Plan, data: list[Config]) -> None:
                 raise RefusalError("Unapproved named volume")
         if expected:
             raise RefusalError("Missing approved mounts")
+        if plan.image:
+            check_registry(plan, host.get("Binds") or [])
     except (KeyError, TypeError, OSError):
         raise RefusalError("Invalid inspection or unexpected mount") from None

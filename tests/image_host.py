@@ -5,6 +5,7 @@ import subprocess
 import sys
 from io import StringIO
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -40,6 +41,8 @@ claude-sandbox verify --agent t3
 
 
 def test_linked_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Keep Podman's image store, but give the launcher disposable logins/state.
+    monkeypatch.setattr(Path, "home", Mock(return_value=tmp_path / "home"))
     pin = os.environ["T3_TEST_IMAGE_ID"]
     main = tmp_path / "main"
     subprocess.run(["git", "init", "-q", str(main)], check=True)
@@ -52,7 +55,7 @@ def test_linked_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     git("config", "user.name", "Test")
     git("config", "user.email", "test@example.invalid")
     git("commit", "-qm", "initial", "--allow-empty")
-    monkeypatch.setattr(sys, "stdin", Terminal("yes\nyes\nyes\n"))
+    monkeypatch.setattr(sys, "stdin", Terminal("yes\n" * 4))
     monkeypatch.setattr(sys, "stdout", Terminal())
     running: dict[Path, str] = {}
 
@@ -64,42 +67,78 @@ def test_linked_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         assert instance.workspace == str(path)
         return instance.id
 
-    try:
-        for name in ("one", "two"):
-            path = tmp_path / name
-            git("worktree", "add", "-q", str(path))
-            (path / ".devcontainer.json").write_text(
-                '{"initializeCommand":"touch ran","postCreateCommand":"touch ran"}'
-            )
-            jailed(start(path), f"touch {name} && git add {name}")
-            assert not (path / "ran").exists()
-        for path in running:
-            assert git("-C", str(path), "ls-files") == path.name
-        first = tmp_path / "one"
-        tree = "/root/.t3/worktrees/test/reopen"
+    tree = "/root/.t3/worktrees/test/reopen"
+    first = tmp_path / "one"
+    second = tmp_path / "two"
+    future = tmp_path / "future"
+
+    def create(path: Path) -> None:
+        (path / ".devcontainer.json").write_text(
+            '{"initializeCommand":"touch ran","postCreateCommand":"touch ran"}'
+        )
         jailed(
-            running[first],
+            start(path),
             f"""
+git worktree prune
+echo {path.name} > staged
+git add staged
 git worktree add --detach {tree} HEAD
-echo edited > {tree}/pending
-echo saved > /root/.t3/thread-check
-""",
-        )
-        jailed(
-            start(first, recreate=True),
-            f"""
-test "$(cat /root/.t3/thread-check)" = saved
 cd {tree}
-test "$(cat pending)" = edited
-test "$(git status --porcelain)" = '?? pending'
+echo {path.name} > pending
+git add pending
+echo edited >> pending
+echo {path.name} > /root/.t3/thread-check
 """,
         )
+        assert not (path / "ran").exists()
+
+    def check(path: Path) -> None:
+        jailed(
+            running[path],
+            f"""
+git worktree prune
+test "$(git show :staged)" = {path.name}
+test "$(cat /root/.t3/thread-check)" = {path.name}
+cd {tree}
+git rev-parse --verify HEAD
+test "$(git show :pending)" = {path.name}
+test "$(tail -1 pending)" = edited
+test "$(git status --porcelain)" = 'AM pending'
+test "$(cat "$(git rev-parse --absolute-git-dir)/gitdir")" = "$PWD/.git"
+""",
+        )
+
+    try:
+        create(main)
+        git("worktree", "prune")
+        for path in (first, second):
+            git("worktree", "add", "-q", str(path))
+            create(path)
+        # A new host checkout must be safe even while all three containers run.
+        git("worktree", "add", "-q", str(future))
+        (future / "staged").write_text("future")
+        git("-C", str(future), "add", "staged")
+        for path in running:
+            check(path)
+        git("worktree", "prune")
+        assert "/root/.t3/" not in git("worktree", "list", "--porcelain")
+        for path in (first, main):
+            start(path, recreate=True)
+        for path in running:
+            check(path)
+        for path in (main, first, second, future):
+            assert git("-C", str(path), "show", ":staged") == path.name
+            assert git("-C", str(path), "rev-parse", "HEAD") == git("rev-parse", "HEAD")
     finally:
         for path, cid in running.items():
             key = project_key(path, True)
             engine.podman("rm", "-f", cid)
             engine.podman(
-                "volume", "rm", f"t3-sandbox-{key}", f"t3-sandbox-cache-{key}"
+                "volume",
+                "rm",
+                f"t3-sandbox-{key}",
+                f"t3-sandbox-cache-{key}",
+                f"t3-sandbox-git-{key}",
             )
             (
                 Path.home() / ".local/state/t3-sandbox/approvals" / f"{key}.container"
