@@ -32,7 +32,10 @@ jobs:
         run: |
           command -v podman || sudo apt-get install -y podman
           test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
-          podman build --ignorefile Dockerfile.dockerignore --target runtime -t "$IMAGE" .
+          version=dev
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then version="$GITHUB_REF_NAME"; fi
+          podman build --ignorefile Dockerfile.dockerignore --target runtime \
+            --build-arg IMAGE_VERSION="$version" --build-arg IMAGE_REVISION="$GITHUB_SHA" -t "$IMAGE" .
           test "$(podman image inspect --format '{{.Architecture}}' "$IMAGE")" = "${{ matrix.arch }}"
           bash container/smoke.sh
       - name: Save tested image for release

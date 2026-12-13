@@ -37,9 +37,9 @@ upgrades. There is no separate upstream compatibility guarantee.
   A numeric `.python-version` takes precedence over `requires-python`.
   Python 3.14 is bundled. Other versions may require a download at startup.
   Downloaded interpreters live in the container under `/opt/uv-python`.
-  Recreating it can require another download even with the cache volume.
-  If the interpreter path changes, startup replaces the cached venv and its
-  packages. Run `uv sync` to install dependencies and `uv run python` to use
+  Recreating the container with a non-bundled Python requires a new download
+  and replaces the cached venv and its packages, even at the same path.
+  Without network access this can prevent startup. Run `uv sync` to install dependencies and `uv run python` to use
   them without changing the checkout's `.venv`.
   Worktrees inside one T3 server share its environment.
 

@@ -27,3 +27,12 @@ ENV UV_CACHE_DIR=/cache/uv \
 COPY container/start.sh /usr/local/bin/t3-sandbox-start
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/bin/bash", "/usr/local/bin/t3-sandbox-start"]
 CMD ["sleep", "infinity"]
+
+ARG IMAGE_VERSION=dev
+ARG IMAGE_REVISION=unknown
+LABEL org.opencontainers.image.source="https://github.com/DiamondLightSource/t3-sandbox" \
+      org.opencontainers.image.url="https://github.com/DiamondLightSource/t3-sandbox" \
+      org.opencontainers.image.title="t3-sandbox" \
+      org.opencontainers.image.description="Default project devcontainer for t3-sandbox" \
+      org.opencontainers.image.version="$IMAGE_VERSION" \
+      org.opencontainers.image.revision="$IMAGE_REVISION"

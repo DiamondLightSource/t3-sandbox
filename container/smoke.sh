@@ -36,12 +36,12 @@ run_image '
         echo "Checking $agent"
         test "$(command -v "$agent")" = "/usr/local/bin/$agent" || fail "$agent shim missing or shadowed"
         if [[ $agent != t3 ]]; then
-            timeout 60 "$agent" --version > /tmp/version 2>&1 ||
+            timeout --foreground 60 "$agent" --version > /tmp/version 2>&1 ||
                 fail "$agent --version exited $? (124 means timeout)"
             grep -Eq "[0-9]+[.][0-9]+" /tmp/version || fail "$agent returned no version"
         fi
         status=0
-        timeout 120 claude-sandbox verify --agent "$agent" > /tmp/check 2>&1 || status=$?
+        timeout --foreground 120 claude-sandbox verify --agent "$agent" > /tmp/check 2>&1 || status=$?
         if (( status )) || ! grep -q "Summary: 27 PASS / 0 FAIL" /tmp/check ||
             grep -Eq "not tried|jail not active" /tmp/check; then
             # Only print check identifiers. Details may contain private data.
