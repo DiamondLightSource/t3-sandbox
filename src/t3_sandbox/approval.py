@@ -3,12 +3,13 @@
 import hashlib
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import TextIO
+from typing import Any, TextIO, cast
 
-from .config import Plan, RefusalError, project_key
+from .config import Config, Plan, RefusalError, project_key
 
 
 def fingerprint(plan: Plan) -> str:
@@ -30,12 +31,71 @@ def fingerprint(plan: Plan) -> str:
             raise RefusalError("Expected a regular devcontainer file or Dockerfile")
         with path.open("rb") as stream:
             checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+        if path == plan.file and checksum != plan.source_hash.hex():
+            raise RefusalError("Devcontainer changed during review. Read it again")
         digest.update(json.dumps([str(path), path.stat().st_mode, checksum]).encode())
     return digest.hexdigest()
 
 
 def _unreadable(error: OSError) -> None:
     raise RefusalError("Cannot read devcontainer directory") from error
+
+
+def _commands(command: Any, output: TextIO) -> None:
+    """Describe the form without printing substituted values or shell arguments."""
+    if isinstance(command, dict):
+        for child in cast(Config, command).values():
+            _commands(child, output)
+        return
+    if isinstance(command, str):
+        try:
+            lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+            lexer.whitespace_split = True
+            words = list(lexer)
+        except ValueError:
+            words = []
+        kind = "shell"
+    elif isinstance(command, list):
+        words = cast(list[str], command)
+        kind = "argv"
+    else:
+        raise RefusalError("Invalid initializeCommand")
+    known = "sh bash env mkdir python python3 git curl wget make cp chmod node npm uv"
+    # Never quote unknown executable names. Even the first word can be a secret.
+    summary: list[str] = []
+    first = True
+    for word in words:
+        if kind == "shell" and word in (";", "&&", "||", "|", "&"):
+            summary.append(word)
+            first = True
+        elif first:
+            summary.append(word if word in known.split() else "<redacted>")
+            first = False
+        elif summary[-1] != "…":
+            summary.append("…")
+    print(f"  {kind}", *summary or ["<redacted>"], file=output)
+
+
+def _show_inputs(plan: Plan, output: TextIO) -> None:
+    config = plan.override
+    build: Config = config.get("build", {})
+    if name := build.get("dockerfile") or config.get("dockerFile"):
+        dockerfile = (plan.file.parent / name).resolve()
+        context = (
+            config.get("context") if "dockerFile" in config else build.get("context")
+        )
+        folder = (
+            (plan.file.parent / context).resolve() if context else dockerfile.parent
+        )
+        print("Dockerfile", ascii(str(dockerfile)), file=output)
+        print("Build context", ascii(str(folder)), file=output)
+    for label, values in (
+        ("Build args", build.get("args")),
+        ("containerEnv", config.get("containerEnv")),
+        ("remoteEnv", config.get("remoteEnv")),
+    ):
+        if values:
+            print(label, *map(ascii, sorted(values)), file=output)
 
 
 def approve(
@@ -62,6 +122,8 @@ def approve(
     host_command = "initializeCommand" in plan.override
     if not host_command and record.is_file():
         previous = record.read_text()
+        if hashlib.sha256(plan.file.read_bytes()).digest() != plan.source_hash:
+            raise RefusalError("Devcontainer changed during review. Read it again")
         if previous == digest:
             return
         if previous == "declined " + digest:
@@ -70,18 +132,17 @@ def approve(
     if terminal is None or not terminal.isatty():
         raise RefusalError("Approval requires a terminal")
     output = output or sys.stderr
+    if output is None:
+        raise RefusalError("Cannot display approval prompt")
     print(f"Review {ascii(str(plan.file))}", file=output)
     if host_command:
-        # Show the common DLS setup without echoing arbitrary shell text or secrets.
-        command = plan.override["initializeCommand"]
-        login_dir = Path.home() / ".config/terminal-config"
-        if command == f"mkdir -p {login_dir}":
-            print(ascii(command), file=output)
         print(
             "Runs initializeCommand ON THE HOST every launch. "
             "Review it in the file above (resolved values hidden).",
             file=output,
         )
+        _commands(plan.override["initializeCommand"], output)
+    _show_inputs(plan, output)
     for mount in plan.mounts:
         print(
             f"{mount['type']} {ascii(mount['source'])} -> {ascii(mount['target'])}",

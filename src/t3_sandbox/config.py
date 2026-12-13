@@ -28,6 +28,7 @@ class RefusalError(ValueError):
 class Plan:
     project: Path
     file: Path
+    source_hash: bytes = field(repr=False)
     override: Config = field(repr=False)
     mounts: tuple[Config, ...] = field(repr=False)
 
@@ -44,6 +45,7 @@ def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
         file = project / ".devcontainer.json"
     if not file.is_file():
         raise RefusalError("Missing devcontainer.json")
+    before = sha256(file.read_bytes()).digest()
     try:
         result = subprocess.run(
             [
@@ -70,7 +72,10 @@ def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
         raise RefusalError("Cannot read devcontainer configuration") from None
     config = cast(Config, config)
     config.pop("configFilePath", None)
-    return prepare(project, file, config)
+    plan = prepare(project, file, config)
+    if before != plan.source_hash:
+        raise RefusalError("Devcontainer changed during CLI read")
+    return plan
 
 
 def check_socket(path: Path, *, host: bool = True) -> None:
@@ -129,22 +134,19 @@ def mount_fields(value: Any) -> Config:
     return fields
 
 
-def _run_args(args: list[Any]) -> None:
+def _run_args(args: list[Any]) -> bool:
     # A denylist would have to understand short flags, combined flags, aliases,
     # option terminators and every way Podman can import more options.
+    root = False
     it = iter(args)
     for arg in it:
         if arg in ("--net", "--network", "--device", "--security-opt", "--user", "-u"):
             arg = f"{arg}={next(it, None)}"
-        if arg not in (
-            *REQUIRED,
-            "--net=host",
-            "--user=root",
-            "--user=0",
-            "-u=root",
-            "-u=0",
-        ):
+        if arg in ("--user=root", "--user=0", "-u=root", "-u=0", "-u0", "-uroot"):
+            root = True
+        elif arg not in (*REQUIRED, "--net=host"):
             raise RefusalError("Unsupported runArgs option")
+    return root
 
 
 def prepare(project: Path, file: Path, config: Config) -> Plan:
@@ -157,6 +159,12 @@ def prepare(project: Path, file: Path, config: Config) -> Plan:
             raise RefusalError("The devcontainer must run as root")
     if config.get("privileged", False) is not False or config.get("capAdd"):
         raise RefusalError("Extra privileges are unsupported")
+    requirements = config.get("hostRequirements", {})
+    if (
+        not isinstance(requirements, dict)
+        or cast(Config, requirements).get("gpu", False) is not False
+    ):
+        raise RefusalError("GPU requests are unsupported")
     build = config.get("build", {})
     if not isinstance(build, dict) or config.get("securityOpt"):
         raise RefusalError("Unsupported build or security options")
@@ -166,6 +174,11 @@ def prepare(project: Path, file: Path, config: Config) -> Plan:
     dockerfile = build.get("dockerfile", config.get("dockerFile"))
     if dockerfile is not None and (not isinstance(dockerfile, str) or not dockerfile):
         raise RefusalError("Invalid Dockerfile")
+    context = config.get("context") if "dockerFile" in config else build.get("context")
+    if (context is not None and not isinstance(context, str)) or not isinstance(
+        build.get("args", {}), dict
+    ):
+        raise RefusalError("Invalid build context or arguments")
     image = config.get("image")
     if image is not None and (not isinstance(image, str) or image.startswith("-")):
         raise RefusalError("Invalid image")
@@ -183,7 +196,7 @@ def prepare(project: Path, file: Path, config: Config) -> Plan:
             for name in ("DOCKER_HOST", "CONTAINER_HOST", "CONTAINERD_ADDRESS")
         ):
             raise RefusalError("Container engine endpoints are unsupported")
-    _run_args(config.get("runArgs", []))
+    root = _run_args(config.get("runArgs", []))
     workspace = mount_fields(
         config.get(
             "workspaceMount",
@@ -226,4 +239,14 @@ def prepare(project: Path, file: Path, config: Config) -> Plan:
         mounts=mounts,
         workspaceMount=",".join(f"{k}={v}" for k, v in workspace.items()),
     )
-    return Plan(project, file, override, (workspace, *mounts))
+    if root:
+        override["containerUser"] = "root"
+    if "workspaceMount" not in config:
+        override.setdefault("workspaceFolder", workspace["target"])
+    return Plan(
+        project,
+        file,
+        sha256(file.read_bytes()).digest(),
+        override,
+        (workspace, *mounts),
+    )

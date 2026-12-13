@@ -1,4 +1,7 @@
 import json
+import os
+import shutil
+import subprocess
 import sys
 from copy import deepcopy
 from io import StringIO
@@ -69,6 +72,7 @@ print({json.dumps({"configuration": resolved})!r})
 """)
     plan = read_config(project, [sys.executable, str(cli)])
     assert "configFilePath" not in plan.override
+    assert plan.override["workspaceFolder"] == "/workspaces/example"
     assert plan.override["remoteEnv"] == resolved["remoteEnv"]
     assert plan.override["runArgs"] == list(REQUIRED)
     assert plan.mounts[0]["source"] == str(project.parent)
@@ -94,6 +98,9 @@ print({json.dumps({"configuration": resolved})!r})
         {"remoteUser": "dev"},
         {"containerUser": "1000"},
         {"privileged": True},
+        {"hostRequirements": {"gpu": True}},
+        {"hostRequirements": {"gpu": "optional"}},
+        {"hostRequirements": {"gpu": {"cores": 2}}},
         {"capAdd": ["SYS_ADMIN"]},
         {"securityOpt": ["seccomp=unconfined"]},
         {"build": {"dockerfile": "Dockerfile", "options": ["--privileged"]}},
@@ -141,6 +148,7 @@ def test_approval(project: Path, tmp_path: Path) -> None:
     with pytest.raises(RefusalError, match="Previously declined"):
         approve(plan, state=state, terminal=Terminal("yes"))
     plan.file.write_text("changed after decline")
+    plan = make_plan(project)
     with pytest.raises(RefusalError, match="outside"):
         approve(plan, state=project, terminal=Terminal("y"))
     for path in (project / "Dockerfile", plan.file, plan.file.parent / "extra"):
@@ -149,6 +157,7 @@ def test_approval(project: Path, tmp_path: Path) -> None:
         approve(plan, state=state, terminal=Terminal("yes"))
         approve(plan, state=state, terminal=StringIO())
         path.write_text("changed")
+        plan = make_plan(project)
     approve(plan, state=state, terminal=Terminal("yes"))
     with pytest.raises(RefusalError, match="terminal"):
         approve(
@@ -159,10 +168,12 @@ def test_approval(project: Path, tmp_path: Path) -> None:
     assert len(next(state.iterdir()).read_text()) == 64
 
 
-def test_inspect(project: Path) -> None:
-    plan = make_plan(project)
-    container: Config = {
-        "Config": {"User": "root"},
+def inspected(plan: Plan) -> Config:
+    """Synthetic subset of Podman inspect for a created container."""
+    return {
+        "Config": {"User": "root", "Labels": {}},
+        "EffectiveCaps": ["CAP_CHOWN", "CAP_SETUID"],
+        "BoundingCaps": ["CAP_CHOWN", "CAP_SETUID"],
         "HostConfig": {"NetworkMode": "host", "Privileged": False, "CapAdd": None},
         "Mounts": [
             {
@@ -173,6 +184,11 @@ def test_inspect(project: Path) -> None:
             for m in plan.mounts
         ],
     }
+
+
+def test_inspect(project: Path) -> None:
+    plan = make_plan(project)
+    container = inspected(plan)
     check_inspection(plan, [container])
     for key, value in (
         ("Privileged", True),
@@ -190,6 +206,8 @@ def test_inspect(project: Path) -> None:
         [container, container],
         [dict(container, Config={"User": "dev"})],
         [dict(container, EffectiveCaps=["CAP_SYS_ADMIN"])],
+        [dict(container, BoundingCaps=None)],
+        [{key: value for key, value in container.items() if key != "EffectiveCaps"}],
         [dict(container, Mounts=container["Mounts"][:-1])],
         [dict(container, Mounts=[*container["Mounts"], {"Destination": "/extra"}])],
     )
@@ -233,3 +251,144 @@ def test_socket_alias(project: Path) -> None:
     alias.symlink_to("/var/run/docker.sock")
     with pytest.raises(RefusalError, match="Socket"):
         make_plan(project, mounts=[f"type=bind,src={alias},dst=/tmp/alias"])
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"remoteUser":"dev"}',
+        '[{"remoteUser":"0"},{"remoteUser":"user"}]',
+        "null",
+        "broken",
+        "[1]",
+        '{"remoteUser":42}',
+        '{"remoteUser":null}',
+    ],
+)
+def test_image_user(project: Path, raw: str) -> None:
+    plan = make_plan(project)
+    data = inspected(plan)
+    data["Config"]["Labels"]["devcontainer.metadata"] = raw
+    with pytest.raises(RefusalError):
+        check_inspection(plan, [data])
+
+
+def test_user_precedence_and_default_workspace(project: Path) -> None:
+    plan = make_plan(project, runArgs=["-u", "0"])
+    assert plan.override["containerUser"] == "root"
+    assert (
+        plan.override["workspaceFolder"]
+        == plan.mounts[0]["target"]
+        == "/workspaces/example"
+    )
+    data = inspected(plan)
+    labels = data["Config"]["Labels"]
+    labels["devcontainer.metadata"] = '[{"remoteUser":"dev"},{"remoteUser":"root"}]'
+    check_inspection(plan, [data])
+    labels["devcontainer.metadata"] = '{"remoteUser":"dev"}'
+    check_inspection(make_plan(project, remoteUser="0"), [data])
+    labels["devcontainer.metadata"] = "bad"
+    with pytest.raises(RefusalError):
+        check_inspection(make_plan(project, remoteUser="root"), [data])
+
+
+def test_cli_source_changes(project: Path) -> None:
+    cli = [
+        sys.executable,
+        "-c",
+        """import sys, pathlib
+print('{"configuration":{"image":"example"}}')
+if 'edit' in sys.argv:
+    pathlib.Path(sys.argv[sys.argv.index('--config')+1]).write_text('changed')
+""",
+    ]
+    plan = read_config(project, cli)
+    plan.file.write_text("after read")
+    with pytest.raises(RefusalError, match="changed"):
+        approve(plan, terminal=Terminal("yes"))
+    plan = read_config(project, cli)
+    approve(plan, terminal=Terminal("yes"))
+    plan.file.write_text("after approval")
+    with pytest.raises(RefusalError, match="changed"):
+        approve(plan, terminal=StringIO())
+    with pytest.raises(RefusalError, match="changed during CLI"):
+        read_config(project, [*cli, "edit"])
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_host_summary(project: Path, legacy: bool) -> None:
+    build: Config = (
+        {"dockerFile": "../Dockerfile", "context": "../.."}
+        if legacy
+        else {
+            "build": {"dockerfile": "../Dockerfile", "args": {"BUILD_KEY": "sensitive"}}
+        }
+    )
+    plan = prepare(
+        project,
+        project / ".devcontainer/devcontainer.json",
+        {
+            **build,
+            "containerEnv": {"API_KEY": "sensitive"},
+            "remoteEnv": {"AUTH": "sensitive"},
+            "initializeCommand": {
+                "setup": "git clone sensitive && curl sensitive",
+                "other": ["sh", "-c", "sensitive"],
+            },
+        },
+    )
+    output = StringIO()
+    approve(plan, terminal=Terminal("y"), output=output)
+    report = output.getvalue()
+    assert "shell git … && curl …" in report and "argv sh …" in report
+    assert str(plan.file) in report and str(project / "Dockerfile") in report
+    assert f"Build context {str(project.parent if legacy else project)!r}" in report
+    assert "API_KEY" in report and "AUTH" in report and "sensitive" not in report
+    if not legacy:
+        assert "BUILD_KEY" in report
+
+
+def test_created_container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Exercise native inspect before start, without an image or project code."""
+    if not shutil.which("podman") or os.getuid() == 0:
+        if os.environ.get("JAIL_NETNS_REQUIRE") == "1":
+            pytest.fail("CI requires rootless Podman")
+        pytest.skip("needs rootless podman")
+
+    def podman(*args: str) -> str:
+        return subprocess.check_output(["podman", *args], text=True, timeout=30).strip()
+
+    assert podman("info", "--format", "{{.Host.Security.Rootless}}") == "true"
+    project = tmp_path / "project"
+    project.mkdir()
+    file = project / ".devcontainer.json"
+    file.write_text('{"image":"unused"}')
+    with monkeypatch.context() as patch:
+        patch.setenv("HOME", str(tmp_path))
+        (tmp_path / ".config/terminal-config").mkdir(parents=True)
+        plan = prepare(project, file, json.loads(file.read_text()))
+    rootfs = tmp_path / "empty"
+    rootfs.mkdir()
+    args: list[str] = list(REQUIRED)
+    for mount in plan.mounts:
+        args.extend(["--mount", ",".join(f"{k}={v}" for k, v in mount.items())])
+    volume = plan.mounts[-1]["source"]
+    podman("volume", "create", volume)
+    try:
+        cid = podman(
+            "create",
+            *args,
+            "--label",
+            'devcontainer.metadata={"remoteUser":"root"}',
+            "--rootfs",
+            str(rootfs),
+            "/bin/false",
+        )
+        try:
+            data = json.loads(podman("container", "inspect", cid))
+            assert not data[0]["State"]["Running"]
+            check_inspection(plan, data)
+        finally:
+            podman("rm", cid)
+    finally:
+        podman("volume", "rm", volume)

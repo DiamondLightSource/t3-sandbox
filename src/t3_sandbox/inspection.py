@@ -1,8 +1,38 @@
 """Check decoded Podman container inspect output before allowing project code."""
 
+import json
 from pathlib import Path
+from typing import cast
 
 from .config import Config, Plan, RefusalError, check_socket
+
+
+def _check_users(plan: Plan, config: Config) -> None:
+    if config["User"] not in ("", "0", "root"):
+        raise RefusalError("Container must run as root")
+    labels = config["Labels"]
+    if labels is None:
+        labels = {}
+    if not isinstance(labels, dict):
+        raise RefusalError("Invalid container labels")
+    raw = cast(Config, labels).get("devcontainer.metadata", "[]")
+    if not isinstance(raw, str):
+        raise RefusalError("Invalid devcontainer metadata")
+    try:
+        metadata = json.loads(raw)
+    except ValueError:
+        raise RefusalError("Invalid devcontainer metadata") from None
+    # Last image entry wins, then the project's explicit remoteUser.
+    remote = "root"
+    entries = cast(list[object], metadata) if isinstance(metadata, list) else [metadata]
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise RefusalError("Invalid devcontainer metadata")
+        remote = cast(Config, entry).get("remoteUser", remote)
+        if not isinstance(remote, str) or not remote:
+            raise RefusalError("Invalid remoteUser metadata")
+    if plan.override.get("remoteUser", remote) not in ("root", "0"):
+        raise RefusalError("Remote user must be root")
 
 
 def check_inspection(plan: Plan, data: list[Config]) -> None:
@@ -13,12 +43,15 @@ def check_inspection(plan: Plan, data: list[Config]) -> None:
             raise RefusalError("Expected one inspected container")
         container = data[0]
         host: Config = container["HostConfig"]
-        if container["Config"]["User"] not in ("", "0", "root"):
-            raise RefusalError("Container must run as root")
+        _check_users(plan, container["Config"])
         if host["Privileged"] is not False or host["CapAdd"]:
             raise RefusalError("Container has extra privileges")
         for key in ("EffectiveCaps", "BoundingCaps"):
-            for cap in container.get(key) or ():
+            if not isinstance(container[key], list):
+                raise RefusalError("Missing container capabilities")
+            for cap in container[key]:
+                if not isinstance(cap, str):
+                    raise RefusalError("Invalid container capability")
                 if cap in (
                     "CAP_SYS_ADMIN",
                     "CAP_SYS_PTRACE",
