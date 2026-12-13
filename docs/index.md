@@ -78,7 +78,8 @@ To override it, set `UV_PROJECT_ENVIRONMENT` to a distinct absolute path
 or activate a dedicated environment such as tox's. Use `cd` to switch
 projects. The wrapper rejects `--project` and `--directory`. Use `--` before
 a child command that takes these flags. Bare Python commands do not switch
-environments. Install extra Python versions in the outer shell with
+environments. Non-Git folders use the shared parent environment.
+Install extra Python versions in the outer shell with
 `uv python install --no-config --no-bin 3.13` as needed.
 
 Close the shells and run `clean --image` before adding clones. Launch again

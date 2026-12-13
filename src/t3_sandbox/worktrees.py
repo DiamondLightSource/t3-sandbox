@@ -45,6 +45,7 @@ def _require_retention(common: Path, admin: Path | None) -> None:
     except (OSError, subprocess.SubprocessError):
         pass
     raise RefusalError(
+        f"{ascii(str(common.parent))} "
         "Private worktrees need Git to retain unreachable objects. In a trusted "
         "checkout run 'git config --local gc.pruneExpire never' and remove "
         "conflicting overrides. This can increase disk usage."
@@ -211,7 +212,9 @@ def setup_children(plan: Plan) -> None:
             )
         except subprocess.CalledProcessError as error:
             if error.returncode != 1:
-                raise RefusalError("Cannot read child Git configuration") from None
+                raise RefusalError(
+                    f"Cannot read Git configuration in {ascii(str(common.parent))}"
+                ) from None
             missing.add(common)
         else:
             _require_retention(common, None)

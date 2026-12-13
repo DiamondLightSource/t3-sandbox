@@ -20,6 +20,8 @@ PY
     wheel=only_$name-1-py3-none-any.whl
     if uv pip install --offline "$wheel"; then exit 1; fi
     uv pip list --offline --python .venv/bin/python
+    # This is a script argument, not the pip subcommand. It must work before sync.
+    uv run --offline python -c 'import sys; assert sys.argv[1] == "pip"' pip
     uv sync --offline
     uv pip install --offline "$wheel"
     .venv/bin/python -I -c "import importlib.util as u; assert not u.find_spec('only_$name')"

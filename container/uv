@@ -8,12 +8,22 @@ if [[ -f /usr/local/libexec/t3-multi ]]; then
         exit 1
     }
     [[ -z ${UV_PROJECT:-} && -z ${UV_WORKING_DIR:-} ]] || require_cd
-    pip=false
+    subcommand=
+    skip_value=false
     for arg in "$@"; do
         case "$arg" in
             --) break ;;
             --project|--project=*|--directory|--directory=*) require_cd ;;
-            pip) pip=true ;;
+        esac
+        [[ -z $subcommand ]] || continue
+        if $skip_value; then
+            skip_value=false
+            continue
+        fi
+        case "$arg" in
+            --color|--config-file|--allow-insecure-host|--cache-dir) skip_value=true ;;
+            -*) ;;
+            *) subcommand=$arg ;;
         esac
     done
     # Worktrees of a clone share its common directory, including under /root/.t3.
@@ -26,6 +36,10 @@ if [[ -f /usr/local/libexec/t3-multi ]]; then
         fi
         # Preserve explicit worktree and tox environments. Discard inherited
         # image defaults, including those from a sibling's nested uv run.
+        # uv run --with and inline scripts activate uv's own cached environments.
+        if [[ ${VIRTUAL_ENV:-} == /cache/uv/* ]]; then
+            unset VIRTUAL_ENV
+        fi
         for var in UV_PROJECT_ENVIRONMENT VIRTUAL_ENV; do
             if [[ ${!var:-} =~ ^/cache/venv(-[0-9a-f]{64})?$ ]]; then
                 unset "$var"
@@ -36,7 +50,7 @@ if [[ -f /usr/local/libexec/t3-multi ]]; then
     fi
     # A missing VIRTUAL_ENV lets uv pip discover a host .venv instead.
     # Require this interpreter unless explicitly overridden with --python.
-    if $pip; then
+    if [[ $subcommand == pip ]]; then
         [[ -n ${VIRTUAL_ENV:-} ]] || require_cd
         export UV_PYTHON="$VIRTUAL_ENV/bin/python"
     fi

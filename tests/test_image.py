@@ -685,6 +685,26 @@ def test_parent_uv(tmp_path: Path) -> None:
         )
         assert result.returncode and b"cd into" in result.stderr
     repo = tmp_path / "two"
+    # A nested sync must leave an inline script's cached dependencies alone.
+    overlay = tmp_path / "cache/uv/environments-v2/script"
+    subprocess.run(["uv", "venv", str(overlay)], cwd=repo, env=env, check=True)
+    subprocess.run(
+        [
+            "uv",
+            "pip",
+            "install",
+            "--python",
+            str(overlay / "bin/python"),
+            "only_two-1-py3-none-any.whl",
+        ],
+        cwd=repo,
+        env=env,
+        check=True,
+    )
+    subprocess.run(
+        ["uv", "sync"], cwd=repo, env=dict(env, VIRTUAL_ENV=str(overlay)), check=True
+    )
+    subprocess.run([overlay / "bin/python", "-I", "-c", "import only_two"], check=True)
     for variable in ("UV_PROJECT_ENVIRONMENT", "VIRTUAL_ENV"):
         custom = tmp_path / variable
         selected = dict(env, **{variable: str(custom)})
