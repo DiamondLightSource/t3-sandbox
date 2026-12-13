@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>t3-sandbox &#8212; t3-sandbox 0.1.dev11+g3c7863311 documentation</title>
+    <title>t3-sandbox &#8212; t3-sandbox 0.1.dev16+ga5b584d39 documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=3f58d19a"></script>
+    <script src="_static/documentation_options.js?v=5bfbdabb"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -402,6 +402,37 @@ opener is available, copy the address and check it before opening it.</p>
 <div class="toctree-wrapper compound">
 </div>
 </section>
+<section id="devcontainer-checks-under-development">
+<h2>Devcontainer checks under development<a class="headerlink" href="#devcontainer-checks-under-development" title="Link to this heading">#</a></h2>
+<p>The Python launcher modules can read a project with the devcontainer CLI,
+prepare an override in memory and ask for approval. They leave project files
+alone. Only root containers with a single image or Dockerfile are supported.
+Discovery checks <code class="docutils literal notranslate"><span class="pre">.devcontainer/devcontainer.json</span></code> and <code class="docutils literal notranslate"><span class="pre">.devcontainer.json</span></code>.
+Named subdirectories, GPU requests, nested mount targets and extra mount
+options are unsupported. Use simple binds or named volumes with type, source
+and target. The override uses host networking, tun, disabled SELinux labels, an unmasked
+<code class="docutils literal notranslate"><span class="pre">/proc</span></code>, the shared terminal login and a per-project T3 volume.</p>
+<p>Review host binds carefully, especially a workspace that includes sibling
+projects. If the parent directory is mounted, keep the project in a subfolder
+such as <code class="docutils literal notranslate"><span class="pre">~/code/project</span></code> to avoid mounting your whole home directory.
+Symlinks in <code class="docutils literal notranslate"><span class="pre">.devcontainer</span></code> are unsupported.</p>
+<p>Read <code class="docutils literal notranslate"><span class="pre">initializeCommand</span></code> and the scripts it runs before approving. Scripts
+outside <code class="docutils literal notranslate"><span class="pre">.devcontainer</span></code> can change without a configuration change. Resolved
+arguments may contain secrets. The prompt hides complex shell commands and
+shows simple command names, build paths and environment key names. Changes
+during review require a fresh read. Host commands always require a terminal
+prompt, even when the configuration matches the last approval. Other explicit
+answers are remembered under <code class="docutils literal notranslate"><span class="pre">~/.local/state/t3-sandbox/approvals</span></code>
+until the resolved configuration, devcontainer files or Dockerfile change.
+Remove the project’s record to choose again.</p>
+<p>These checks do not launch a container. The lifecycle must keep project code
+and entrypoints stopped until it has checked the created container with
+<code class="docutils literal notranslate"><span class="pre">check_inspection</span></code> against the approved plan. Inspection cannot undo a host
+command or build, or verify what a named volume contains. Unexpected mounts,
+including extra volumes declared by an image, fail inspection. Both the container
+user and the effective remote user must be root. A nonempty project
+<code class="docutils literal notranslate"><span class="pre">remoteUser</span></code> overrides the last value in image metadata.</p>
+</section>
 </section>
 
 
@@ -443,6 +474,7 @@ opener is available, copy the address and check it before opening it.</p>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-the-window-protects">What the window protects</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#devcontainer-checks-under-development">Devcontainer checks under development</a></li>
 </ul>
   </nav></div>
 
