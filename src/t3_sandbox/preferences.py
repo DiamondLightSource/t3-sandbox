@@ -261,13 +261,39 @@ def theme_names(folder: int) -> set[str]:
     return names
 
 
-def save(user: int, folder: int, args: list[str]) -> Data:
+def pop_metadata(item: Data) -> Data:
+    return {
+        k: item.pop(k) for k in ("id", "collection", "managed", "syntax") if k in item
+    }
+
+
+def baseline(user: int) -> Data:
+    previous = read(user, BASELINE, {})
+    groups = ("keys", "settings", "themes")
+    require(
+        is_object(previous) and all(is_object(previous.get(k, {})) for k in groups),
+        "invalid private baseline",
+    )
+    return {k: previous.get(k, {}) for k in groups}
+
+
+def setting_pair(settings: Data, field: str) -> Data:
+    pair = {k: settings.get(k, "") for k in (field, field + "SetAt")}
+    require(
+        all(isinstance(v, str) and len(v) <= 64 for v in pair.values()),
+        f"invalid {field} in settings.json",
+    )
+    return pair
+
+
+def save(user: int, folder: int, args: list[str], inherited: Data) -> Data:
     settings = read(user, "settings.json", {})
     require(is_object(settings), "invalid settings.json")
     mode = args[0] if args else settings.get("defaultAppearance", "")
-    selected = args[1] if len(args) == 2 else settings.get("defaultTheme", "")
-    if len(args) < 2 and selected == "" and settings.get("defaultThemeSetAt"):
-        selected = "t3-code"
+    local_theme = settings.get("defaultTheme", "")
+    if local_theme == "" and settings.get("defaultThemeSetAt"):
+        local_theme = "t3-code"
+    selected = args[1] if len(args) == 2 else local_theme
     themes: Data = {}
     for name in sorted(theme_names(folder), key=lambda n: (n != selected, n)):
         try:
@@ -275,8 +301,7 @@ def save(user: int, folder: int, args: list[str]) -> Data:
             item = read(folder, name + ".json")
             require(is_object(item), "invalid theme")
             # T3's window export contains metadata outside the server palette.
-            for field in ("id", "collection", "managed", "syntax"):
-                item.pop(field, None)
+            pop_metadata(item)
             require(theme(item), "use literal colours without CSS")
             require(len(themes) < 32, "theme limit reached")
         except (ValueError, OSError) as error:
@@ -287,7 +312,7 @@ def save(user: int, folder: int, args: list[str]) -> Data:
         themes[name] = item
     keys = read(user, "keybindings.json", [])
     require(is_array(keys) and len(keys) <= 256, "invalid keybindings.json")
-    data = {
+    data: Data = {
         "appearance": mode,
         "theme": selected,
         "themes": themes,
@@ -298,6 +323,19 @@ def save(user: int, folder: int, args: list[str]) -> Data:
         bool(mode or selected or themes or data["keys"]),
         "nothing to save, try t3 preferences save dark ocean",
     )
+    # Publishing opts the corresponding local values back into future updates.
+    # Explicit window choices need not match this server's private defaults.
+    if mode and mode == settings.get("defaultAppearance"):
+        inherited["settings"]["defaultAppearance"] = setting_pair(
+            settings, "defaultAppearance"
+        )
+    if selected and selected == local_theme:
+        inherited["settings"]["defaultTheme"] = setting_pair(settings, "defaultTheme")
+    inherited["themes"].update(themes)
+    for command in STOCK:
+        rules = [r for r in data["keys"] if r["command"] == command]
+        if rules:
+            inherited["keys"][command] = rules
     return data
 
 
@@ -363,18 +401,10 @@ def merge_keys(keys: list[Data], shared: list[Data], inherited: Data) -> list[Da
 
 
 def apply(user: int, folder: int, data: Data) -> None:
-    previous = read(user, BASELINE, {})
+    previous = baseline(user)
     settings = read(user, "settings.json", {})
     keys = read(user, "keybindings.json", [])
-    require(
-        is_object(previous)
-        and all(
-            is_object(previous.get(group, {}))
-            for group in ("keys", "settings", "themes")
-        )
-        and is_object(settings),
-        "invalid private settings or baseline",
-    )
+    require(is_object(settings), "invalid settings.json")
     require(
         is_array(keys)
         and len(keys) <= 256
@@ -387,9 +417,7 @@ def apply(user: int, folder: int, data: Data) -> None:
         ),
         "invalid keybindings.json",
     )
-    inherited: Data = {
-        k: previous.get(k, {}).copy() for k in ("themes", "keys", "settings")
-    }
+    inherited: Data = {k: v.copy() for k, v in previous.items()}
     updates: list[tuple[int, str, Any]] = []
     existing = theme_names(folder)
     selected = data["theme"]
@@ -402,11 +430,12 @@ def apply(user: int, folder: int, data: Data) -> None:
             continue
         filename = name + ".json"
         local = read(folder, filename)
-        old = previous.get("themes", {}).get(name)
+        metadata: Data = pop_metadata(local) if is_object(local) else {}
+        old = previous["themes"].get(name)
         if local == old:
             inherited["themes"][name] = item
             if item != local:
-                updates.append((folder, filename, item))
+                updates.append((folder, filename, item | metadata))
                 existing.add(name)
 
     # Preserve a private selection, including a deliberate clear with a timestamp.
@@ -421,12 +450,8 @@ def apply(user: int, folder: int, data: Data) -> None:
     ):
         if not value:
             continue
-        pair = {k: settings.get(k, "") for k in (field, field + "SetAt")}
-        require(
-            all(isinstance(v, str) and len(v) <= 64 for v in pair.values()),
-            f"invalid {field} in settings.json",
-        )
-        old_pair = previous.get("settings", {}).get(field)
+        pair = setting_pair(settings, field)
+        old_pair = previous["settings"].get(field)
         if pair == old_pair or (
             old_pair is None and all(v == "" for v in pair.values())
         ):
@@ -484,12 +509,25 @@ def run(args: list[str]) -> None:
         user = stack.enter_context(directory("userdata", home, create=True))
         folder = stack.enter_context(directory("themes", user, create=True))
         if saving:
-            snapshot = save(user, folder, args[1:])
+            inherited = baseline(user)
+            snapshot = save(user, folder, args[1:], inherited)
+            records = encode(BASELINE, inherited)
             write(shared, SNAPSHOT, encode(SNAPSHOT, snapshot))
+            try:
+                write(user, BASELINE, records)
+            except OSError as error:
+                raise ValueError(
+                    "defaults saved but local baseline update failed"
+                ) from error
             if not snapshot["appearance"]:
                 print(
                     "No appearance default. To include the browser choice, "
                     "specify it, e.g. t3 preferences save dark ocean."
+                )
+            if not snapshot["theme"]:
+                print(
+                    "No theme default. To include one, specify it, "
+                    "e.g. t3 preferences save dark ocean."
                 )
             print("Saved T3 defaults. Other workspaces inherit them at server start.")
         elif data is not None:

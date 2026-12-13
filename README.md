@@ -114,7 +114,10 @@ and collection metadata stay behind.
 In another project or image shell, run `t3`. If its server is running,
 run `t3 stop` first. Each changed default applies once per browser profile.
 Later window changes stay local until the corresponding default changes.
-Private server overrides, edited theme files and customised shortcuts win.
+Local edits take precedence until you save them. Once published, matching
+server defaults, palettes and shortcuts follow later saves from any workspace.
+Each save replaces the shared selection. Omitted defaults with no server
+selection are dropped from the snapshot.
 
 Only an explicit save replaces `~/.config/terminal-config/.t3/preferences.json`
 (`/user-terminal-config/.t3/preferences.json` inside the container).

@@ -295,3 +295,66 @@ def test_stock_conflicts_and_swaps(
     assert json.loads(keys.read_text()) == result
     warning = capsys.readouterr().err
     assert "sidebar.toggle" in warning and "terminal.toggle" in warning
+
+
+def test_publishers_follow_each_other(
+    shared: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a = Path(prefs.HOME) / "userdata"
+    b = tmp_path / "other/userdata"
+    (a / "themes").mkdir(parents=True)
+    b.parent.mkdir()
+    put(
+        a / "settings.json",
+        {
+            "defaultTheme": "forest",
+            "defaultThemeSetAt": "2025",
+            "defaultAppearance": "dark",
+            "environmentName": "private",
+        },
+    )
+    put(a / "themes/forest.json", THEME | {"id": "private"})
+    put(a / "keybindings.json", [RULE, PRIVATE])
+    prefs.run(["save", "dark"])
+    assert "private" not in (a / prefs.BASELINE).read_text()
+    monkeypatch.setattr(prefs, "HOME", str(b.parent))
+    prefs.run(["apply"])
+    assert json.loads((b / "settings.json").read_text())["defaultTheme"] == "forest"
+    updated = THEME | {"name": "Updated"}
+    updated_rule = RULE | {"key": "mod+alt+r"}
+    put(b / "themes/forest.json", updated)
+    put(b / "keybindings.json", [updated_rule])
+    prefs.run(["save", "light", "iris"])
+    monkeypatch.setattr(prefs, "HOME", str(a.parent))
+    prefs.run(["apply"])
+    result = json.loads((a / "settings.json").read_text())
+    assert result["defaultTheme"] == "iris"
+    assert result["defaultAppearance"] == "light"
+    assert result["environmentName"] == "private"
+    assert json.loads((a / "themes/forest.json").read_text()) == updated | {
+        "id": "private"
+    }
+    assert json.loads((a / "keybindings.json").read_text()) == [PRIVATE, updated_rule]
+    # B explicitly published its edits and should follow A's next save.
+    put(a / "themes/forest.json", THEME)
+    put(a / "keybindings.json", [RULE])
+    prefs.run(["save"])
+    monkeypatch.setattr(prefs, "HOME", str(b.parent))
+    prefs.run(["apply"])
+    assert json.loads((b / "themes/forest.json").read_text()) == THEME
+    assert json.loads((b / "keybindings.json").read_text()) == [RULE]
+
+
+def test_unpublished_overrides(
+    shared: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    prefs.run(["save", "dark", "iris"])
+    user = Path(prefs.HOME) / "userdata"
+    put(user / "settings.json", {"defaultAppearance": "system"})
+    prefs.run(["save", "light"])
+    assert "No theme default" in capsys.readouterr().out
+    assert json.loads(shared.read_text())["theme"] == ""
+    prefs.run(["apply"])
+    assert json.loads((user / "settings.json").read_text()) == {
+        "defaultAppearance": "system"
+    }
