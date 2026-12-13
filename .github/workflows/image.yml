@@ -107,7 +107,10 @@ jobs:
             -H "Authorization: Bearer $token" \
             -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
             "https://ghcr.io/v2/$repo/manifests/$GITHUB_REF_NAME")
-          if [[ $status != 404 ]] || ! jq -e '[.errors[].code] == ["MANIFEST_UNKNOWN"]' "$RUNNER_TEMP/manifest.json"; then
+          if [[ $status != 404 ]] || ! jq -es '
+            length == 1 and (.[0].errors | map(.code) |
+              . == ["MANIFEST_UNKNOWN"] or . == ["NAME_UNKNOWN"])
+          ' "$RUNNER_TEMP/manifest.json"; then
             echo "Refusing to publish $GITHUB_REF_NAME: tag exists or absence unconfirmed (HTTP $status)" >&2
             exit 1
           fi

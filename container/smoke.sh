@@ -18,6 +18,7 @@ run_image() {
 run_image '
     fail() { echo "Image smoke failed: $*" >&2; exit 1; }
     test "$PWD" = "$EXPECTED_DIR"
+    test "$(cat /run/t3-sandbox-ready)" = "$(readlink /proc/self/ns/pid)" || fail "missing readiness marker"
     test "$(cat /proc/1/comm)" = tini || fail "expected tini as PID 1"
     test "$(cat /usr/libexec/claude-sandbox/version)" = 5.4.0b4 || fail "expected claude-sandbox 5.4.0b4"
     test "$(cat /usr/libexec/claude-sandbox/t3-dist/.sandbox-version)" = 0.1.16 || fail "expected T3 0.1.16"
@@ -80,9 +81,35 @@ version = "0"
 requires-python = "==3.13.*"
 TOML
 rm .python-version
+# shellcheck disable=SC2016  # Expanded inside the container.
 run_image '
     python -c "import sys; assert sys.version_info[:2] == (3, 13)"
     uv run --no-sync python -c "import sys; assert sys.prefix == \"/cache/venv\" and sys.version_info[:2] == (3, 13)"
     test ! -e /cache/venv/marker
     test -f .venv/untouched
+
+    # In this disposable container only, use the verifier entry point to
+    # run an offline project sync under the real T3 profile.
+    cat > /usr/libexec/claude-sandbox/verify-sandbox-battery.sh <<"PROBE"
+set -eu
+test "$IS_SANDBOX_AGENT" = t3
+test ! -w /opt/uv-python
+uv sync --offline
+uv run --offline python -c "import sys; assert sys.prefix == \"/cache/venv\""
+touch sync-ok
+PROBE
+    timeout --foreground 60 claude-sandbox verify --agent t3 >/tmp/sync-log 2>&1 ||
+        { echo "Jailed uv sync probe failed (exit $?)" >&2; exit 1; }
+    test -f sync-ok
+    test -f .venv/untouched
+'
+
+echo 3.99 >.python-version
+# shellcheck disable=SC2016  # Expanded inside the container.
+run_image '
+    test "$(cat /run/t3-sandbox-ready)" = "$(readlink /proc/self/ns/pid)"
+    python -c "import sys; assert sys.version_info[:2] == (3, 14)"
+    # A failed reinitialisation must invalidate even a previously valid marker.
+    if VIRTUAL_ENV=/unsafe bash /usr/local/bin/t3-sandbox-start true; then exit 1; fi
+    test ! -e /run/t3-sandbox-ready
 '
