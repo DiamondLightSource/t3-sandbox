@@ -46,6 +46,12 @@ class Plan:
     image: bool = False
 
     @property
+    def lockfile(self) -> Path:
+        return self.file.with_name(
+            self.file.name.replace("devcontainer.", "devcontainer-lock.")
+        )
+
+    @property
     def identity(self) -> Path:
         return identity(self.project, self.image)
 
@@ -222,6 +228,25 @@ def _run_args(args: list[Any]) -> bool:
     return root
 
 
+def check_environment(config: Config, *, image: bool = False) -> None:
+    for key in ("remoteEnv", "containerEnv"):
+        if not isinstance(config.get(key, {}), dict):
+            raise RefusalError(f"Invalid {key}")
+        env: Config = config.get(key, {})
+        for name in env:
+            if "=" in name or "$" in name or "\0" in name:
+                raise RefusalError("Invalid environment name")
+            if name.startswith("CLAUDE_SANDBOX_") and not (
+                image and key == "containerEnv" and name == "CLAUDE_SANDBOX_ALLOW_WRITE"
+            ):
+                raise RefusalError("Reserved jail environment setting")
+        if any(
+            name in env
+            for name in ("DOCKER_HOST", "CONTAINER_HOST", "CONTAINERD_ADDRESS")
+        ):
+            raise RefusalError("Container engine endpoints are unsupported")
+
+
 def prepare(project: Path, file: Path, config: Config, *, image: bool = False) -> Plan:
     """Validate resolved input before offering approval. Leave the input intact."""
     project = project.resolve()
@@ -267,15 +292,7 @@ def prepare(project: Path, file: Path, config: Config, *, image: bool = False) -
     for key in ("runArgs", "mounts"):
         if not isinstance(config.get(key, []), list):
             raise RefusalError(f"Invalid {key}")
-    for key in ("remoteEnv", "containerEnv"):
-        if not isinstance(config.get(key, {}), dict):
-            raise RefusalError(f"Invalid {key}")
-        env: Config = config.get(key, {})
-        if any(
-            name in env
-            for name in ("DOCKER_HOST", "CONTAINER_HOST", "CONTAINERD_ADDRESS")
-        ):
-            raise RefusalError("Container engine endpoints are unsupported")
+    check_environment(config, image=image)
     root = _run_args(config.get("runArgs", []))
     workspace = mount_fields(
         config.get(

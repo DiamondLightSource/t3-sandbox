@@ -22,6 +22,8 @@ def fingerprint(plan: Plan) -> str:
     if plan.image:
         return digest.hexdigest()
     files = {plan.file}
+    if plan.lockfile.is_symlink() or plan.lockfile.exists():
+        files.add(plan.lockfile)
     folder = plan.project / ".devcontainer"
     if folder.exists():
         if folder.is_symlink():
@@ -86,6 +88,31 @@ def _show_inputs(plan: Plan, output: TextIO) -> None:
     config = plan.override
     if image := config.get("image"):
         print("Image", _name(image), file=output)
+    hooks = [
+        key
+        for key in (
+            "onCreateCommand",
+            "updateContentCommand",
+            "postCreateCommand",
+            "postStartCommand",
+            "postAttachCommand",
+        )
+        if key in config
+    ]
+    if hooks:
+        print("Lifecycle hooks", *hooks, file=output)
+    print(
+        "Project, image and Feature hooks can run automatically as root outside "
+        "the jail, including scripts outside the approval fingerprint.",
+        file=output,
+    )
+    if config.get("features") or plan.lockfile.exists():
+        print(
+            "Feature lockfile",
+            "frozen" if plan.lockfile.exists() else "absent",
+            "— transitive Features may also run.",
+            file=output,
+        )
     for feature in config.get("features", {}):
         name = ascii(feature) if feature.startswith("./") else _name(feature)
         print("Feature", name, file=output)
@@ -109,6 +136,17 @@ def _show_inputs(plan: Plan, output: TextIO) -> None:
             print(label, *map(ascii, sorted(values)), file=output)
 
 
+def check_launcher(source: Path) -> None:
+    """Protect both editable source and the interpreter environment."""
+    for path in (Path(__file__).parent, Path(sys.prefix)):
+        for location in (path.absolute(), path.resolve()):
+            if location.is_relative_to(source) or source.is_relative_to(location):
+                raise RefusalError(
+                    "Install t3-sandbox and its Python environment outside "
+                    "the project and all writable binds"
+                )
+
+
 def approve(
     plan: Plan,
     *,
@@ -118,6 +156,10 @@ def approve(
     output: TextIO | None = None,
 ) -> None:
     """Fail closed on decline or missing terminal. Store only approval digests."""
+    check_launcher(plan.project)
+    for mount in plan.mounts:
+        if mount["type"] == "bind":
+            check_launcher(Path(mount["source"]))
     state = (state or Path.home() / ".local/state/t3-sandbox/approvals").resolve()
     if state.is_relative_to(plan.project) or any(
         m["type"] == "bind"

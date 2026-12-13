@@ -16,7 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 from types import FrameType
 
-from .approval import approve, fingerprint
+from .approval import approve, check_launcher, fingerprint
 from .config import (
     LOGIN,
     Config,
@@ -239,9 +239,6 @@ def _cli_session(
 def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
     override = folder / "devcontainer.json"
     override.write_text(json.dumps(plan.override))
-    lockfile = plan.file.with_name(
-        plan.file.name.replace("devcontainer.", "devcontainer-lock.")
-    )
     args = [
         *cli,
         "up",
@@ -262,7 +259,7 @@ def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
         "--update-remote-user-uid-default",
         "never",
         "--frozen-lockfile"
-        if not plan.image and lockfile.exists()
+        if not plan.image and plan.lockfile.exists()
         else "--no-lockfile",
     ]
     # Approved helpers may retain stdout. Read the result without waiting for EOF.
@@ -407,6 +404,7 @@ def provision(
 ) -> Container:
     """Run the approved lifecycle and return the ready container and workspace."""
     project = project.resolve(strict=True)
+    check_launcher(project)
     if "=" in str(project):
         raise RefusalError("Project path cannot contain '=' in devcontainer CLI labels")
     if (

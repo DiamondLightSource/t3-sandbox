@@ -67,7 +67,7 @@ def test_gate(plan: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
 
     def inspect(cid: str, project: Path) -> Config:
         assert cid == CID and project == plan.project
-        return {"Config": {"User": "dev"}, "HostConfig": {}}
+        return {"Config": {"User": "dev", "Env": []}, "HostConfig": {}}
 
     monkeypatch.setattr(engine, "podman", create)
     monkeypatch.setattr(engine, "inspect", inspect)

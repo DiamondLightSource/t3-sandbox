@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import cast
 
-from .config import Config, Plan, RefusalError, check_socket
+from .config import Config, Plan, RefusalError, check_environment, check_socket
 from .worktrees import check_registry
 
 
@@ -29,6 +29,7 @@ def _check_users(plan: Plan, config: Config) -> None:
     for entry in entries:
         if not isinstance(entry, dict):
             raise RefusalError("Invalid devcontainer metadata")
+        check_environment(cast(Config, entry))
         remote = cast(Config, entry).get("remoteUser", remote)
         if not isinstance(remote, str) or not remote:
             raise RefusalError("Invalid remoteUser metadata")
@@ -43,18 +44,25 @@ def check_inspection(plan: Plan, data: list[Config]) -> None:
         if len(data) != 1:
             raise RefusalError("Expected one inspected container")
         container = data[0]
+        config = container["Config"]
         if plan.image:
-            config = container["Config"]
             if container["Image"] not in (
                 plan.override["image"],
                 "sha256:" + plan.override["image"],
             ) or config["WorkingDir"] != str(plan.project):
                 raise RefusalError("Unexpected launcher image or workdir")
-            grant = "CLAUDE_SANDBOX_ALLOW_WRITE"
-            expected_grant = plan.override.get("containerEnv", {}).get(grant)
-            grants = [e for e in config["Env"] if e.startswith(grant + "=")]
-            if grants != ([f"{grant}={expected_grant}"] if expected_grant else []):
-                raise RefusalError("Unexpected jail write access to Git metadata")
+        env = config["Env"]
+        if not isinstance(env, list) or not all(
+            isinstance(e, str) for e in cast(list[object], env)
+        ):
+            raise RefusalError("Invalid container environment")
+        grant = "CLAUDE_SANDBOX_ALLOW_WRITE"
+        expected = (
+            plan.override.get("containerEnv", {}).get(grant) if plan.image else None
+        )
+        settings = [e for e in cast(list[str], env) if e.startswith("CLAUDE_SANDBOX_")]
+        if settings != ([f"{grant}={expected}"] if expected else []):
+            raise RefusalError("Unexpected jail write grant or other jail setting")
         host: Config = container["HostConfig"]
         _check_users(plan, container["Config"])
         if host["Privileged"] is not False or host["CapAdd"]:
