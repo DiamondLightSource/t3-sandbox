@@ -21,6 +21,5 @@
     // The parent folder, so that claude-sandbox can be read beside this project.
     "workspaceMount": "source=${localWorkspaceFolder}/..,target=/workspaces,type=bind",
     "workspaceFolder": "/workspaces/t3-sandbox",
-    // Add `&& uv sync` once there is a pyproject.toml.
-    "postCreateCommand": "uv venv --clear"
+    "postCreateCommand": "uv venv --clear && uv sync --locked"
 }
