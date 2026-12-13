@@ -29,7 +29,12 @@ and target. The override uses host networking, tun, disabled SELinux labels, an 
 `/proc`, the shared terminal login and a per-project T3 volume.
 
 Review host binds carefully, especially a workspace that includes sibling
-projects. Read `initializeCommand` in the project before approving. Its resolved
+projects. If the parent directory is mounted, keep the project in a subfolder
+such as `~/code/project` to avoid mounting your whole home directory.
+Symlinks in `.devcontainer` are unsupported.
+
+Read `initializeCommand` and the scripts it runs before approving. Scripts
+outside `.devcontainer` can change without a configuration change. Resolved
 arguments may contain secrets. The prompt hides complex shell commands and
 shows simple command names, build paths and environment key names. Changes
 during review require a fresh read. Host commands always require a terminal

@@ -139,11 +139,12 @@ def approve(
     if output is None:
         raise RefusalError("Cannot display approval prompt")
     status = "NEW" if not previous else "UNCHANGED" if previous == digest else "CHANGED"
-    print(f"{status} — review {ascii(str(plan.file))}", file=output)
+    print(f"{status} configuration — review {ascii(str(plan.file))}", file=output)
     if host_command:
         print(
             "Runs initializeCommand ON THE HOST every launch. "
-            "Review it in the file above (resolved values hidden).",
+            "Review it in the file above (resolved values hidden). "
+            "External scripts are not checked. Read them before approving.",
             file=output,
         )
         _commands(plan.override["initializeCommand"], output)

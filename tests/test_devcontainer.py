@@ -203,7 +203,10 @@ def test_inspect(project: Path) -> None:
     plan = make_plan(project)
     container = inspected(plan)
     check_inspection(plan, [container])
+    container["HostConfig"]["SecurityOpt"] = ["label=disable,label=disable"]
+    check_inspection(plan, [container])
     for key, value in (
+        ("SecurityOpt", ["label=disable,label=other"]),
         ("Privileged", True),
         ("CapAdd", ["CAP_SYS_ADMIN"]),
         ("NetworkMode", "private"),
@@ -382,7 +385,8 @@ def test_created_container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
         plan = prepare(project, file, json.loads(file.read_text()))
     rootfs = tmp_path / "empty"
     rootfs.mkdir()
-    args: list[str] = list(REQUIRED)
+    # The Linux devcontainer CLI adds this before the project runArgs.
+    args: list[str] = ["--security-opt", "label=disable", *REQUIRED]
     for mount in plan.mounts:
         args.extend(["--mount", ",".join(f"{k}={v}" for k, v in mount.items())])
     volume = plan.mounts[-1]["source"]
@@ -430,12 +434,17 @@ def test_host_command_history(project: Path) -> None:
         output = StringIO()
         approve(plan, terminal=Terminal("yes"), output=output)
         report = output.getvalue()
-        assert report.startswith(status) and "sensitive" not in report
+        assert report.startswith(status + " configuration")
+        assert "External scripts are not checked" in report
+        assert "sensitive" not in report
         if status == "CHANGED":
             assert "Review the source" in report and "mkdir" not in report
 
 
 def test_image_features(project: Path) -> None:
+    for invalid in (None, [1]):
+        with pytest.raises(RefusalError, match="features"):
+            make_plan(project, features=invalid)
     plan = prepare(
         project,
         project / ".devcontainer/devcontainer.json",

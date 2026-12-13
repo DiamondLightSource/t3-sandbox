@@ -65,7 +65,12 @@ def check_inspection(plan: Plan, data: list[Config]) -> None:
         if host["NetworkMode"] != "host":
             raise RefusalError("Expected host networking")
         for opt in host.get("SecurityOpt") or ():
-            if opt not in ("label=disable", "unmask=/proc/*"):
+            # Podman joins the CLI's label option with the override's copy.
+            if opt not in (
+                "label=disable",
+                "label=disable,label=disable",
+                "unmask=/proc/*",
+            ):
                 raise RefusalError("Unexpected security option")
         for device in host.get("Devices") or ():
             if (

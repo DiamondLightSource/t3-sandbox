@@ -86,6 +86,11 @@ def check_socket(path: Path, *, host: bool = True) -> None:
     if (host and path.is_socket()) or any(p.endswith(".sock") for p in path.parts):
         raise RefusalError("Socket mounts are unsupported")
     if host:
+        if path == Path.home():
+            raise RefusalError(
+                "Cannot mount your home directory. For a parent mount, "
+                "move the project into a subfolder."
+            )
         # Rootless Podman can use XDG_RUNTIME_DIR or a temporary runtime dir.
         tmp = Path(os.environ.get("TMPDIR") or "/tmp")
         runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
@@ -183,6 +188,8 @@ def prepare(project: Path, file: Path, config: Config) -> Plan:
             raise RefusalError("The devcontainer must run as root")
     if config.get("privileged", False) is not False or config.get("capAdd"):
         raise RefusalError("Extra privileges are unsupported")
+    if not isinstance(config.get("features", {}), dict):
+        raise RefusalError("Invalid features")
     requirements = config.get("hostRequirements", {})
     if (
         not isinstance(requirements, dict)
