@@ -276,6 +276,9 @@ def prepare(project: Path, file: Path, config: Config) -> Plan:
     )
     if root:
         override["containerUser"] = "root"
+    if "containerUser" in override:
+        # The CLI consults runArgs, not containerUser, when choosing keep-id.
+        override["runArgs"].append("--user=root")
     if "workspaceMount" not in config:
         override.setdefault("workspaceFolder", workspace["target"])
     return Plan(

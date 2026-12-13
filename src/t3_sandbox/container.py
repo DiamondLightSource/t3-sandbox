@@ -250,7 +250,10 @@ def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
         _cli_session(args, out.fileno(), folder, timeout) as status,
     ):
         if (folder / "refusal").exists():
-            raise RefusalError((folder / "refusal").read_text())
+            reason = (folder / "refusal").read_text()
+            if reason.startswith("Podman create "):
+                reason += f". {_hint(folder, b'')}"
+            raise RefusalError(reason)
         out.seek(0)
         report = out.read()
         if status:

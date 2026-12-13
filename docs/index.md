@@ -67,8 +67,8 @@ container, copying uv and uvx if missing. It fills missing global Git identity
 from the host project. Changes to `remoteEnv` or generated files such as
 `.devcontainer/.env` can trigger another approval without forcing a rebuild.
 
-Use `provision(project, recreate=True)` for container configuration or
-Dockerfile changes. Also recreate after editing local Features or files copied
+Use `provision(project, recreate=True)` for Dockerfile changes or any
+resolved configuration change except `remoteEnv`, including editor settings. Also recreate after editing local Features or files copied
 into the image. The reuse check does not track those inputs.
 
 **Recreation removes the old container and manual installs before building**,

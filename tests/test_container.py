@@ -456,6 +456,13 @@ def test_recreate_rechecks_after_removal(
         container._launch(plan, [], tmp_path / "private", True, 5)
 
 
+def test_create_failure_hint(plan: Plan, tmp_path: Path) -> None:
+    (tmp_path / "create").touch()
+    (tmp_path / "refusal").write_text("Podman create failed (exit 125)")
+    with pytest.raises(RefusalError, match="Podman create failed.*bind sources"):
+        container._up([sys.executable, "-c", "exit(1)"], plan, tmp_path, 5)
+
+
 def test_skip_attach_and_frozen_lock(plan: Plan, tmp_path: Path) -> None:
     plan.file.with_name(".devcontainer-lock.json").write_text("{}")
     script = """
