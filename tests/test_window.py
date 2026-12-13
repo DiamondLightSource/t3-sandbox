@@ -532,11 +532,15 @@ def chromium() -> str:
 
 
 @needs_namespace
-@pytest.mark.parametrize("piped", [False, True], ids=["baseline", "links"])
+@pytest.mark.parametrize("mode", ["baseline", "frames-only", "links"])
 def test_dedicated_worker_replies(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, piped: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Start a module worker after Links has configured the page, as on paste."""
+    piped = mode != "baseline"
     browser = chromium()
     ready = threading.Event()
     attached = threading.Event()
@@ -544,6 +548,24 @@ def test_dedicated_worker_replies(
     shown: list[str] = []
 
     class Links(links.Links):
+        def __init__(
+            self,
+            port: int,
+            send: Callable[[links.Message], None],
+            show: Callable[[str], None],
+        ) -> None:
+            def forward(message: links.Message) -> None:
+                # Reproduce the previous filter without changing page setup.
+                if (
+                    mode == "frames-only"
+                    and message.get("sessionId")
+                    and message["method"] == "Target.setAutoAttach"
+                ):
+                    message["params"]["filter"] = [{"type": "iframe"}]
+                send(message)
+
+            super().__init__(port, forward, show)
+
         def handle(self, message: links.Message) -> None:
             super().handle(message)
             if message.get("method") == "Target.attachedToTarget":
@@ -567,7 +589,12 @@ def test_dedicated_worker_replies(
                 body = b"""<script type="module">
                     if (!(await fetch("/ready")).ok) throw Error("Links not ready");
                     const worker = new Worker("/worker.js", {type: "module"});
-                    worker.onmessage = e => fetch("/reply/" + e.data);
+                    const timer = setTimeout(() => fetch("/timeout"), 6000);
+                    worker.onerror = () => fetch("/error");
+                    worker.onmessage = e => {
+                        clearTimeout(timer);
+                        fetch("/reply/" + e.data);
+                    };
                     worker.postMessage("ping");
                 </script>"""
                 mime = "text/html"
@@ -604,16 +631,30 @@ def test_dedicated_worker_replies(
         deadline = time.monotonic() + 25
 
         def done() -> bool:
-            return "/reply/ping-pong" in asked or time.monotonic() >= deadline
+            return (
+                any(
+                    path in asked for path in ("/reply/ping-pong", "/timeout", "/error")
+                )
+                or time.monotonic() >= deadline
+            )
 
         with t3.Confined(port) as confined:
             confined.run(command, True, done, control if piped else None)
         server.shutdown()
     assert ready.is_set()
     assert "/worker.js" in asked
-    assert attached.is_set() == piped
-    assert "/reply/ping-pong" in asked
     assert not shown
+    assert "/error" not in asked
+    assert attached.is_set() == (mode == "links")
+    replied = "/reply/ping-pong" in asked
+    if mode == "frames-only":
+        # Chrome versions can differ. The old behaviour is evidence, not
+        # a requirement that browsers keep reproducing the bug.
+        assert replied or "/timeout" in asked
+        with capsys.disabled():
+            print("Iframe-only worker control:", "replied" if replied else "timed out")
+    else:
+        assert replied
 
 
 @needs_namespace
