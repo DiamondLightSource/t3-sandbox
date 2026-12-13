@@ -54,7 +54,7 @@ start() {
             echo "Port $port is busy. Relaunch with another --port." >&2
             return 1
         fi
-        preferences apply || return 1
+        preferences apply || echo "Could not apply shared preferences. Starting T3 anyway." >&2
         rm -f "$log" || return 1
         (umask 077; : > "$log") || return 1
         # Keep stdin open independently of any one terminal. When the jailed

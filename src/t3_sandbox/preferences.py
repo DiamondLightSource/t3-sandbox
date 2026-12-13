@@ -29,6 +29,22 @@ STOCK = {
     "diff.toggle": ("mod+d", "!terminalFocus"),
     "theme.select": ("mod+alt+a", "!terminalFocus"),
 }
+# Other 0.1.16 bindings T3 backfills on startup. Reserve the chords our
+# grammar can express, treating complex focus conditions conservatively.
+RESERVED = {
+    "terminalFocus": "mod+d",
+    "!terminalFocus": (
+        "mod+t mod+k mod+p mod+shift+f mod+u mod+alt+shift+a mod+s mod+shift+o "
+        "mod+shift+n mod+alt+n mod+shift+m mod+shift+h mod+shift+e mod+shift+a "
+        "mod+shift+x mod+shift+g mod+shift+l mod+shift+k mod+shift+c mod+shift+s "
+        "mod+shift+p mod+z"
+    ),
+    "": (
+        "f6 mod+shift+t mod+shift+j mod+alt+shift+t mod+o mod+shift+d mod+n mod+w "
+        "mod+r mod+l mod+0 mod+f mod+1 mod+2 mod+3 mod+4 mod+5 mod+6 mod+7 mod+8 "
+        "mod+9 mod+shift+1 mod+shift+2 mod+shift+3 mod+shift+4"
+    ),
+}
 ROLES = set(
     """
 canvas chrome toolbar toolbarForeground toolbarBorder toolbarControl
@@ -129,7 +145,6 @@ def theme_id(name: str) -> bool:
         "t3-ocean",
         "t3-ember",
         "t3-iris",
-        "constructor",
     )
 
 
@@ -219,7 +234,9 @@ def validate(data: Data) -> None:
     require(
         is_object(themes)
         and len(themes) <= 32
-        and all(theme_id(k) and theme(v) for k, v in themes.items()),
+        and all(
+            theme_id(k) and k != "constructor" and theme(v) for k, v in themes.items()
+        ),
         "invalid theme data",
     )
     require(data["appearance"] in ("", *MODES), "choose light, dark or system")
@@ -234,6 +251,16 @@ def validate(data: Data) -> None:
     )
 
 
+def theme_names(folder: int) -> set[str]:
+    names: set[str] = set()
+    with os.scandir(folder) as entries:
+        for index, entry in enumerate(entries):
+            require(index < 256, "too many files in themes")
+            if entry.name.endswith(".json") and theme_id(entry.name[:-5]):
+                names.add(entry.name[:-5])
+    return names
+
+
 def save(user: int, folder: int, args: list[str]) -> Data:
     settings = read(user, "settings.json", {})
     require(is_object(settings), "invalid settings.json")
@@ -242,17 +269,22 @@ def save(user: int, folder: int, args: list[str]) -> Data:
     if len(args) < 2 and selected == "" and settings.get("defaultThemeSetAt"):
         selected = "t3-code"
     themes: Data = {}
-    with os.scandir(folder) as entries:
-        for index, entry in enumerate(entries):
-            require(index < 256, "too many files in themes")
-            if entry.name.endswith(".json") and theme_id(entry.name[:-5]):
-                item = read(folder, entry.name)
-                require(
-                    theme(item),
-                    f"unsupported theme {entry.name}, use literal colours without CSS",
-                )
-                themes[entry.name[:-5]] = item
-                require(len(themes) <= 32, "too many themes")
+    for name in sorted(theme_names(folder), key=lambda n: (n != selected, n)):
+        try:
+            require(name != "constructor", "reserved name")
+            item = read(folder, name + ".json")
+            require(is_object(item), "invalid theme")
+            # T3's window export contains metadata outside the server palette.
+            for field in ("id", "collection", "managed", "syntax"):
+                item.pop(field, None)
+            require(theme(item), "use literal colours without CSS")
+            require(len(themes) < 32, "theme limit reached")
+        except (ValueError, OSError) as error:
+            if name == selected:
+                raise ValueError(f"unsupported theme {name}: {error}") from None
+            print(f"Skipping theme {name}: {error}", file=sys.stderr)
+            continue
+        themes[name] = item
     keys = read(user, "keybindings.json", [])
     require(is_array(keys) and len(keys) <= 256, "invalid keybindings.json")
     data = {
@@ -269,6 +301,67 @@ def save(user: int, folder: int, args: list[str]) -> Data:
     return data
 
 
+def chord(rule: Data) -> frozenset[str]:
+    # Mod resolves to Ctrl on Linux. Ignore modifier order and spelling.
+    aliases = {"mod": "ctrl", "control": "ctrl", "cmd": "meta", "option": "alt"}
+    parts: list[str] = rule["key"].lower().split("+")
+    return frozenset(aliases.get(k.strip(), k.strip()) for k in parts)
+
+
+def conflicts(a: Data, b: Data) -> bool:
+    contexts = (a.get("when"), b.get("when"))
+    return (
+        "false" not in contexts
+        and not ("terminalFocus" in contexts and "!terminalFocus" in contexts)
+        and chord(a) == chord(b)
+    )
+
+
+def merge_keys(keys: list[Data], shared: list[Data], inherited: Data) -> list[Data]:
+    candidates: dict[str, list[Data]] = {}
+    current = keys.copy()
+    for command, (key, when) in STOCK.items():
+        local = [r for r in keys if r["command"] == command]
+        stock = {"key": key, "command": command}
+        if when:
+            stock["when"] = when
+        if not local:
+            current.append(stock)
+        rules = [r for r in shared if r["command"] == command]
+        if local != inherited.get(command) and (
+            command in inherited or local not in ([], [stock])
+        ):
+            continue
+        if rules and local != rules:
+            candidates[command] = rules
+
+    current.extend(
+        {"key": key, "when": when, "command": ""}
+        for when, chords in RESERVED.items()
+        for key in chords.split()
+    )
+    # Remove all replacements together so swaps work. A rejected replacement
+    # restores its old binding, which can in turn block another replacement.
+    while candidates:
+        occupied = [r for r in current if r["command"] not in candidates]
+        proposed = [r for group in candidates.values() for r in group]
+        blocked = {
+            a["command"]
+            for a in proposed
+            for b in occupied + proposed
+            if a["command"] != b["command"] and conflicts(a, b)
+        }
+        if not blocked:
+            break
+        for command in sorted(blocked):
+            print(f"Skipping conflicting shortcut for {command}", file=sys.stderr)
+            del candidates[command]
+    inherited.update(candidates)
+    return [r for r in keys if r["command"] not in candidates] + [
+        r for rules in candidates.values() for r in rules
+    ]
+
+
 def apply(user: int, folder: int, data: Data) -> None:
     previous = read(user, BASELINE, {})
     settings = read(user, "settings.json", {})
@@ -283,14 +376,30 @@ def apply(user: int, folder: int, data: Data) -> None:
         "invalid private settings or baseline",
     )
     require(
-        is_array(keys) and len(keys) <= 256 and all(is_object(k) for k in keys),
+        is_array(keys)
+        and len(keys) <= 256
+        and all(
+            is_object(k)
+            and isinstance(k.get("command"), str)
+            and isinstance(k.get("key"), str)
+            and len(k["key"]) <= 128
+            for k in keys
+        ),
         "invalid keybindings.json",
     )
     inherited: Data = {
         k: previous.get(k, {}).copy() for k in ("themes", "keys", "settings")
     }
     updates: list[tuple[int, str, Any]] = []
-    for name, item in data["themes"].items():
+    existing = theme_names(folder)
+    selected = data["theme"]
+    for name in sorted(data["themes"], key=lambda n: (n != selected, n)):
+        item = data["themes"][name]
+        if name not in existing and len(existing) >= 32:
+            print(
+                f"Skipping theme {name}: 32 themes already installed", file=sys.stderr
+            )
+            continue
         filename = name + ".json"
         local = read(folder, filename)
         old = previous.get("themes", {}).get(name)
@@ -298,13 +407,17 @@ def apply(user: int, folder: int, data: Data) -> None:
             inherited["themes"][name] = item
             if item != local:
                 updates.append((folder, filename, item))
+                existing.add(name)
 
     # Preserve a private selection, including a deliberate clear with a timestamp.
     changes: Data = {}
     stamp = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
     for field, value in (
         ("defaultAppearance", data["appearance"]),
-        ("defaultTheme", data["theme"]),
+        (
+            "defaultTheme",
+            selected if selected in BUILTINS or selected in existing else "",
+        ),
     ):
         if not value:
             continue
@@ -332,26 +445,7 @@ def apply(user: int, folder: int, data: Data) -> None:
                 changes.update(pair)
             inherited["settings"][field] = pair
 
-    merged: list[Data] = keys.copy()
-    for command, (key, when) in STOCK.items():
-        rules = [r for r in data["keys"] if r["command"] == command]
-        if not rules:
-            continue
-        local_rules = [r for r in keys if r.get("command") == command]
-        stock = {"key": key, "command": command}
-        if when:
-            stock["when"] = when
-        old_rules = previous.get("keys", {}).get(command)
-        if local_rules != old_rules and (
-            old_rules is not None or local_rules not in ([], [stock])
-        ):
-            continue
-        others = [r for r in merged if r.get("command") != command]
-        if any(r.get("key") == rule["key"] for r in others for rule in rules):
-            continue
-        inherited["keys"][command] = rules
-        if local_rules != rules:
-            merged = others + rules
+    merged = merge_keys(keys, data["keys"], inherited["keys"])
     require(len(merged) <= 256, "too many keybindings")
     if keys != merged:
         updates.append((user, "keybindings.json", merged))

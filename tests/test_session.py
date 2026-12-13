@@ -143,9 +143,14 @@ def helper(tmp_path: Path) -> Path:
     script = Path(session.__file__).with_name("t3-background").read_text()
     helper = tmp_path / "t3-background"
     real = tmp_path / "fake"
+    (tmp_path / "state").mkdir()
+    (tmp_path / "login").mkdir()
     (tmp_path / "preferences.py").write_text(
-        "import sys\nassert sys.flags.isolated and sys.flags.no_site\n"
-        "assert sys.argv[1:] == ['apply']\n"
+        Path(session.__file__)
+        .with_name("preferences.py")
+        .read_text()
+        .replace("/root/.t3", str(tmp_path / "state"))
+        .replace("/user-terminal-config", str(tmp_path / "login"))
     )
     helper.write_text(
         script.replace(session.RUN, str(tmp_path))
@@ -181,6 +186,15 @@ def test_background(tmp_path: Path, helper: Path, hangup: bool) -> None:
     )
     env["EXPECTED_PATH"] = env["PATH"]
     subprocess.run([str(helper), "--version"], env=env, check=True, cwd=tmp_path)
+    (tmp_path / "json.py").write_text("raise RuntimeError('shadowed')")
+    env["PYTHONPATH"] = str(tmp_path)
+    save = [str(helper), "preferences", "save"]
+    subprocess.run([*save, "dark", "iris"], env=env, check=True, cwd=tmp_path)
+    saved = tmp_path / "login/.t3/preferences.json"
+    assert '"theme":"iris"' in saved.read_text()
+    assert subprocess.run([*save, "invalid"], env=env, cwd=tmp_path).returncode
+    if hangup:
+        saved.write_text("{")
     port = str(cli.choose_port(None, None, False))
 
     def open_shell() -> subprocess.Popen[bytes]:
@@ -213,8 +227,17 @@ def test_background(tmp_path: Path, helper: Path, hangup: bool) -> None:
         pytest.fail("helper did not reach expected state")
 
     with open_shell() as first, open_shell() as second:
-        send(first, b'[[ $PATH == "$HOME/bin:"* ]] && touch shell-path; umask 002; t3')
+        send(
+            first,
+            b'[[ $PATH == "$HOME/bin:"* ]] && touch shell-path; umask 002; t3 2>warn',
+        )
         request = wait("*/window")
+        settings = tmp_path / "state/userdata/settings.json"
+        if hangup:
+            assert "Starting T3 anyway" in (tmp_path / "warn").read_text()
+            assert not settings.exists()
+        else:
+            assert '"defaultTheme":"iris"' in settings.read_text()
         assert (tmp_path / "attached").exists()
         assert (tmp_path / "inherited").read_text().strip() == "0002"
         assert (tmp_path / "t3.log").stat().st_mode & 0o077 == 0

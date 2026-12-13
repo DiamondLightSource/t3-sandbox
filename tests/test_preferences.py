@@ -17,7 +17,7 @@ THEME = {
     "colors": {"canvas": "oklch(0.266817 0.02897 344.461)", "accent": "#abcdef"},
     "variants": {"light": {"canvas": "#fff"}},
 }
-RULE = {"key": "mod+shift+s", "command": "sidebar.toggle", "when": "!terminalFocus"}
+RULE = {"key": "mod+alt+q", "command": "sidebar.toggle", "when": "!terminalFocus"}
 PRIVATE = {"key": "mod+e", "command": "script.private"}
 
 
@@ -207,6 +207,91 @@ def test_updated_defaults_and_collision(shared: Path) -> None:
     prefs.run(["apply"])
     assert json.loads(keys.read_text()) == [PRIVATE, RULE]
     assert json.loads((user / "settings.json").read_text())["defaultTheme"] == "iris"
-    put(shared, data | {"keys": [RULE | {"key": "mod+w"}]})
+    put(shared, data | {"keys": [RULE | {"key": "mod+y"}]})
     prefs.run(["apply"])
-    assert json.loads(keys.read_text())[1]["key"] == "mod+w"
+    assert json.loads(keys.read_text())[1]["key"] == "mod+y"
+
+
+def test_exported_theme(shared: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    folder = Path(prefs.HOME) / "userdata/themes"
+    folder.mkdir(parents=True)
+    put(
+        folder / "forest.json",
+        THEME
+        | {
+            "id": "forest",
+            "collection": {"id": "trees", "label": "Trees"},
+            "managed": True,
+            "syntax": {
+                "dark": {
+                    "keyword": {
+                        "color": "#abcdef",
+                        "font_style": "italic",
+                        "font_weight": 700,
+                    }
+                }
+            },
+        },
+    )
+    put(folder / "unsafe.json", THEME | {"css": "url(x)"})
+    prefs.run(["save", "dark", "forest"])
+    assert "Skipping theme unsafe" in capsys.readouterr().err
+    assert json.loads(shared.read_text())["themes"] == {"forest": THEME}
+    with pytest.raises(ValueError, match="unsupported theme unsafe"):
+        prefs.run(["save", "dark", "unsafe"])
+    assert json.loads(shared.read_text())["theme"] == "forest"
+
+
+def test_full_theme_directory(shared: Path) -> None:
+    shared.parent.mkdir()
+    put(
+        shared, {"theme": "aaa", "appearance": "", "keys": [], "themes": {"aaa": THEME}}
+    )
+    folder = Path(prefs.HOME) / "userdata/themes"
+    folder.mkdir(parents=True)
+    for i in range(32):
+        put(folder / f"mine-{i}.json", THEME)
+    prefs.run(["apply"])
+    assert len(list(folder.iterdir())) == 32
+    assert not (folder / "aaa.json").exists()
+    assert not (folder.parent / "settings.json").exists()
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+def test_stock_conflicts_and_swaps(
+    shared: Path, fresh: bool, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sidebar = {"command": "sidebar.toggle", "key": "mod+b"}
+    terminal = {"command": "terminal.toggle", "key": "mod+j"}
+    split = {"command": "terminal.split", "key": "mod+d", "when": "terminalFocus"}
+    settle = {
+        "command": "thread.settle",
+        "key": "mod+shift+s",
+        "when": "!terminalFocus",
+    }
+    diff = {"command": "diff.toggle", "key": "mod+d", "when": "!terminalFocus"}
+    shared.parent.mkdir()
+    keys = Path(prefs.HOME) / "userdata/keybindings.json"
+    keys.parent.mkdir()
+    if not fresh:
+        put(keys, [sidebar, terminal, split, settle, diff])
+    swapped = [sidebar | {"key": "mod+j"}, terminal | {"key": "mod+b"}]
+    data: dict[str, Any] = {
+        "appearance": "",
+        "theme": "",
+        "themes": {},
+        "keys": swapped + [diff],
+    }
+    put(shared, data)
+    prefs.run(["apply"])
+    result = json.loads(keys.read_text())
+    assert all(r in result for r in [*swapped, diff])
+    if not fresh:
+        assert split in result and settle in result
+    assert not capsys.readouterr().err
+    put(shared, data | {"keys": [RULE | {"key": "mod+shift+s"}, terminal]})
+    prefs.run(["apply"])
+    # Sidebar keeps mod+j on rejection, so terminal cannot reclaim it.
+    assert json.loads(keys.read_text()) == result
+    warning = capsys.readouterr().err
+    assert "sidebar.toggle" in warning and "terminal.toggle" in warning
