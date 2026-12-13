@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Default image &#8212; t3-sandbox 0.1.dev71+gdd9b9e2ff documentation</title>
+    <title>Default image &#8212; t3-sandbox 0.1.dev77+gf74b9c41d documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=1fe7b950"></script>
+    <script src="_static/documentation_options.js?v=a0102d45"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -454,6 +454,8 @@
                   
   <section id="default-image">
 <h1>Default image<a class="headerlink" href="#default-image" title="Link to this heading">#</a></h1>
+<p>Copier’s <code class="docutils literal notranslate"><span class="pre">docker:</span> <span class="pre">false</span></code> is intentional. Template 5.6.0 generates a different
+application entrypoint and a competing tag publisher.</p>
 <p>Build and test from the repository root on a disposable Linux host with
 rootless Podman, user namespaces and /dev/net/tun. The smoke test uses host
 networking and loopback port 3775. All mounts are temporary.</p>
@@ -503,11 +505,15 @@ To add one, run <code class="docutils literal notranslate"><span class="pre">uv<
 container shell, substituting the required version, then restart.</p>
 <p>Run <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> and <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">run</span> <span class="pre">python</span></code> for the project. Bare <code class="docutils literal notranslate"><span class="pre">python3</span></code> can resolve
 to Ubuntu’s interpreter because system commands precede the writable
-<code class="docutils literal notranslate"><span class="pre">/cache/venv/bin</span></code> on PATH. The host checkout’s <code class="docutils literal notranslate"><span class="pre">.venv</span></code> stays untouched.</p>
-<p>Worktrees in one T3 server share its environment. The cache volume survives
-recreation, but downloaded interpreters live in the container. Startup may
-need to download them again. A change of interpreter, including fallback,
-replaces the cached venv and its packages. Run <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> again afterwards.</p>
+<code class="docutils literal notranslate"><span class="pre">/cache/venv/bin</span></code> on PATH.</p>
+<p><strong>All clones and worktrees in one server share <code class="docutils literal notranslate"><span class="pre">/cache/venv</span></code>.</strong> <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> can
+remove other projects’ packages. Set <code class="docutils literal notranslate"><span class="pre">UV_PROJECT_ENVIRONMENT</span></code> to a distinct
+absolute path per project for <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> and <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">run</span></code>. Plain <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">venv</span></code> can
+write to the host checkout’s <code class="docutils literal notranslate"><span class="pre">.venv</span></code>.</p>
+<p>The cache volume survives recreation, but downloaded interpreters live in
+the container. Startup may need to download them again. A change of
+interpreter, including fallback, replaces the cached venv and its packages.
+Run <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> again afterwards.</p>
 <p>If <code class="docutils literal notranslate"><span class="pre">/cache/venv</span></code> is a file or a directory without <code class="docutils literal notranslate"><span class="pre">pyvenv.cfg</span></code>, startup moves
 it to <code class="docutils literal notranslate"><span class="pre">/cache/venv-recovery.XXXXXXXX/venv</span></code> and creates a new environment.
 Inspect the reported backup before removing it. Startup refuses a symlink

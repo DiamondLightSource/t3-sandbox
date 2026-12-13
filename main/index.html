@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>t3-sandbox &#8212; t3-sandbox 0.1.dev71+gdd9b9e2ff documentation</title>
+    <title>t3-sandbox &#8212; t3-sandbox 0.1.dev77+gf74b9c41d documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=1fe7b950"></script>
+    <script src="_static/documentation_options.js?v=a0102d45"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -445,6 +445,12 @@ image’s full ID with <code class="docutils literal notranslate"><span class="p
 mode requires <code class="docutils literal notranslate"><span class="pre">git</span> <span class="pre">config</span> <span class="pre">--local</span> <span class="pre">gc.pruneExpire</span> <span class="pre">never</span></code>. This retains objects
 needed by hidden worktrees and can increase disk usage. Read “Launcher
 image” in <code class="docutils literal notranslate"><span class="pre">docs/index.md</span></code> for garbage collection precautions and local builds.</p>
+<p>You can also launch from a non-Git directory of trusted clones, such as
+<code class="docutils literal notranslate"><span class="pre">~/code</span></code>. One image server covers the entire writable directory. Review the
+batch Git setup prompt. Start <code class="docutils literal notranslate"><span class="pre">t3</span></code> from the parent so the jail can write to
+all clones. <strong>Python is shared.</strong> <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> can remove another clone’s packages
+and <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">venv</span></code> can write to a host <code class="docutils literal notranslate"><span class="pre">.venv</span></code>. See “Multiple repositories” in
+<code class="docutils literal notranslate"><span class="pre">docs/index.md</span></code> for isolation with <code class="docutils literal notranslate"><span class="pre">UV_PROJECT_ENVIRONMENT</span></code> and discovery limits.</p>
 <p>Once the image beta is published, try it in a project without a devcontainer.</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span><span class="nv">ref</span><span class="o">=</span>ghcr.io/diamondlightsource/t3-sandbox:image-0.1.0b1
 podman<span class="w"> </span>pull<span class="w"> </span><span class="s2">"</span><span class="nv">$ref</span><span class="s2">"</span><span class="w"> </span><span class="o">&amp;&amp;</span>
@@ -587,13 +593,46 @@ Specify <code class="docutils literal notranslate"><span class="pre">--image</sp
 container. Automatic fallback stops on <code class="docutils literal notranslate"><span class="pre">--recreate</span></code>. Only
 <code class="docutils literal notranslate"><span class="pre">clean</span> <span class="pre">--image</span> <span class="pre">--threads</span></code> deletes T3 and its registrations. It retains the
 Python cache.</p>
+<section id="multiple-repositories">
+<h3>Multiple repositories<a class="headerlink" href="#multiple-repositories" title="Link to this heading">#</a></h3>
+<p>Run <code class="docutils literal notranslate"><span class="pre">t3-sandbox</span> <span class="pre">--local-image</span> <span class="pre">&quot;$image&quot;</span></code> in a non-Git parent such as <code class="docutils literal notranslate"><span class="pre">~/code</span></code>
+with no devcontainer of its own. <strong>Start <code class="docutils literal notranslate"><span class="pre">t3</span></code> from that parent before changing
+directories</strong> so the jail’s writable root covers all the clones.
+The parent gets one T3 server, profile and thread volume. Child devcontainers
+are ignored. <strong>Trust everything under the
+parent.</strong> Every agent can edit all siblings, including Git hooks, configuration
+and indexes. A separate launch inside a clone has its own T3 state.</p>
+<p>Only immediate ordinary clones with a real <code class="docutils literal notranslate"><span class="pre">.git</span></code> directory are supported.
+Launch linked checkouts separately. Child Git files block a parent launch.
+The launcher skips symlinks, folders your user cannot search (such as
+<code class="docutils literal notranslate"><span class="pre">pgdata</span></code>) and deeper repositories. <strong>Never create T3 worktrees in
+undiscovered repositories.</strong> Host Git pruning can delete
+their registrations and staged indexes.</p>
+<p>Each discovered clone gets a private worktree registry. On creation or
+recreation, one prompt lists the clones and asks to share the whole parent,
+create missing locks and add missing local <code class="docutils literal notranslate"><span class="pre">gc.pruneExpire</span> <span class="pre">never</span></code> settings.
+Conflicting values block launch. Review the precautions below. Setup can
+partially succeed and cleanup leaves those host changes in place.</p>
+<p><strong>All clones share <code class="docutils literal notranslate"><span class="pre">/cache/venv</span></code>.</strong> <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> can remove other projects’
+packages. For isolation, choose a different absolute path per project,
+for example <code class="docutils literal notranslate"><span class="pre">export</span> <span class="pre">UV_PROJECT_ENVIRONMENT=/cache/venv-myproject</span></code> before
+<code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> and <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">run</span></code>. Change it when switching projects. Plain <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">venv</span></code>
+can write to the host checkout’s <code class="docutils literal notranslate"><span class="pre">.venv</span></code>.</p>
+<p>Close the shells and run <code class="docutils literal notranslate"><span class="pre">clean</span> <span class="pre">--image</span></code> before adding clones. Launch again
+to discover them, or use <code class="docutils literal notranslate"><span class="pre">--image</span> <span class="pre">--recreate</span> <span class="pre">--local-image</span> <span class="pre">&quot;$image&quot;</span></code> after
+changes. Never use worktrees in a new clone before recreation. Registry
+names depend on clone paths. Back up private work before moving,
+removing or replacing a clone and avoid reusing its path.
+<code class="docutils literal notranslate"><span class="pre">clean</span> <span class="pre">--image</span> <span class="pre">--threads</span></code> also removes registries of former children.</p>
+</section>
 <section id="git-in-image-mode">
 <h3>Git in image mode<a class="headerlink" href="#git-in-image-mode" title="Link to this heading">#</a></h3>
 <p>Project devcontainers still take precedence, including in linked checkouts.
 Their workspace mappings and Git behaviour are unchanged.</p>
 <p>Before using image mode in a trusted Git checkout, opt in to retaining
 unreachable objects for the entire repository. The launcher checks this
-setting and never writes it. Non-Git folders need no Git configuration.</p>
+setting and never writes it for a standalone launch. Non-Git folders
+without child clones need no Git configuration.</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>git<span class="w"> </span>config<span class="w"> </span>--local<span class="w"> </span>gc.pruneExpire<span class="w"> </span>never
 </pre></div>
 </div>
@@ -790,6 +829,7 @@ if running, then <code class="docutils literal notranslate"><span class="pre">po
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#share-t3-preferences">Share T3 preferences</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#launcher-image">Launcher image</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#multiple-repositories">Multiple repositories</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#git-in-image-mode">Git in image mode</a></li>
 </ul>
 </li>
