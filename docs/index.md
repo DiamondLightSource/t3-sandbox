@@ -1,6 +1,27 @@
 ```{include} ../README.md
 ```
 
+## Shell attachment
+
+The launcher uses the inspected container ID and the approved override with
+`devcontainer exec` to apply the remote workspace, environment and shell probe.
+It follows your host `SHELL` for Bash, Zsh and Fish when installed, falling back
+to Bash. The `t3` function leaves the jail entry point on PATH. Arguments other
+than `stop` go to the jailed command.
+
+Each shell starts the merged `postAttachCommand` hooks in the background.
+They have no terminal input, their output is discarded and they have five
+minutes in total. Check these commands independently if setup is incomplete.
+T3 startup waits up to a minute for the readiness message. If the port was
+taken after launch, close the shells and relaunch with a different port.
+
+Each shell can request a window by creating a marker in its private container
+directory. The host ignores its contents. A window opened automatically ends
+with the requesting terminal. Another shell can reopen it. Host `window` uses
+the same project and port profile and stays in the foreground until closed.
+Cleaning keeps the approval, saved port, browser profile and shared login.
+Volume deletion requires the recorded container to still exist.
+
 ## What the window protects
 
 The browser has its own network namespace. It can reach the local T3 Code

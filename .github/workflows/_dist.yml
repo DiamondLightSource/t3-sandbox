@@ -33,6 +33,8 @@ jobs:
         run: |
           uv venv
           uv pip install dist/*.whl
+          .venv/bin/t3-sandbox --help
+          .venv/bin/python -I -c 'from importlib.resources import files; assert files("t3_sandbox").joinpath("t3-background").is_file()'
           .venv/bin/python -I -m t3_sandbox.window --help
           .venv/bin/python -I -c 'import t3_sandbox.links, t3_sandbox.container, t3_sandbox.engine'
           .venv/bin/python -I -c 'from importlib.metadata import distribution; import subprocess; subprocess.run([distribution("nodejs-wheel-binaries").locate_file("nodejs_wheel/bin/node"), "--version"], check=True)'

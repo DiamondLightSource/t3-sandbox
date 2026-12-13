@@ -36,6 +36,12 @@ dev = [
     "tox-uv-bare",
 ]
 
+[project.scripts]
+t3-sandbox = "t3_sandbox.cli:main"
+
+[tool.setuptools.package-data]
+t3_sandbox = ["t3-background"]
+
 [project.urls]
 GitHub = "https://github.com/DiamondLightSource/t3-sandbox"
 

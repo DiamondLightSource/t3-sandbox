@@ -11,13 +11,13 @@ import sys
 import time
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 from types import FrameType
 
 from .approval import approve, fingerprint
-from .config import LOGIN, Plan, RefusalError, project_key, read_config
+from .config import LOGIN, Config, Plan, RefusalError, project_key, read_config
 from .engine import LABEL, adapter, container_id, inspect, podman
 from .inspection import check_inspection
 from .tools import devcontainer
@@ -37,6 +37,10 @@ command -v t3 && command -v claude-sandbox
 class Container:
     id: str
     workspace: str
+    override: Config = field(default_factory=Config, repr=False, compare=False)
+    attach: list[object] = field(
+        default_factory=list[object], repr=False, compare=False
+    )
 
 
 def _reuse_key(plan: Plan) -> str:
@@ -239,6 +243,7 @@ def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
         "--id-label",
         f"{LABEL}={plan.project}",
         "--skip-post-attach",
+        "--include-merged-configuration",
         "--buildkit",
         "never",
         "--update-remote-user-uid-default",
@@ -278,7 +283,12 @@ def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
                 or cid != (folder / "checked").read_text()
             ):
                 raise RefusalError("Unexpected devcontainer result")
-            return Container(cid, workspace)
+            return Container(
+                cid,
+                workspace,
+                plan.override,
+                result.get("mergedConfiguration", {}).get("postAttachCommands", []),
+            )
         except (KeyError, TypeError, IndexError, json.JSONDecodeError, OSError):
             raise RefusalError("Invalid devcontainer startup result") from None
 

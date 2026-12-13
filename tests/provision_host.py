@@ -1,13 +1,16 @@
 """Run explicitly on a host with uv and rootless Podman."""
 
+import os
+import pty
 import subprocess
 import sys
+import time
 from io import StringIO
 from pathlib import Path
 
 import pytest
 
-from t3_sandbox import container, engine
+from t3_sandbox import cli, container, engine, session, window
 from t3_sandbox.config import RefusalError, project_key
 
 
@@ -32,6 +35,54 @@ def test_subproject_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     )
 
 
+def exercise_shell(project: Path, cid: str) -> None:
+    """Run the public CLI on a terminal. Never collect its pairing output."""
+    port = cli.choose_port(None, None, False)
+    master, slave = pty.openpty()
+    command = [
+        sys.executable,
+        "-I",
+        "-c",
+        "from t3_sandbox.cli import main; raise SystemExit(main())",
+        "--no-browser",
+        "--port",
+        str(port),
+    ]
+    child = subprocess.Popen(
+        command,
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        cwd=project,
+        env=dict(os.environ, SHELL="/bin/bash"),
+    )
+    os.close(slave)
+    try:
+        for _ in range(90):
+            assert child.poll() is None
+            if (project / "attached").exists():
+                break
+            time.sleep(1)
+        else:
+            pytest.fail("postAttachCommand did not start")
+        os.write(master, b'test "$PROJECT" = project && t3 && touch ready\n')
+        for _ in range(90):
+            assert child.poll() is None
+            if (project / "ready").exists() and session.ready(cid, port):
+                break
+            time.sleep(1)
+        else:
+            pytest.fail("jailed T3 server did not answer")
+        os.write(master, b"exit\ny\n")
+        assert child.wait(timeout=35) == 0
+        assert not window.listener(port)
+    finally:
+        os.close(master)
+        if child.poll() is None:
+            child.terminate()
+            child.wait(timeout=40)
+
+
 def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """CI exercises the real CLI, engine and pinned installer in a disposable HOME."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -48,7 +99,7 @@ def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
      "postCreateCommand":"touch /created && echo created >> /root/.t3/creates",
      "postStartCommand":"test -f /created && test $PROJECT = project && touch /started",
      "remoteEnv":{"PROJECT":"${localWorkspaceFolderBasename}"},
-     "postAttachCommand":"exit 55"}"""
+     "postAttachCommand":"touch attached && sleep 240"}"""
     volume = f"t3-sandbox-{project_key(project)}"
     cid = None
     try:
@@ -68,6 +119,8 @@ def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         config.write_text(original)
         first = container.provision(project)
         cid = first.id
+        assert not (project / "attached").exists()
+        exercise_shell(project, cid)
         assert first.workspace == "/workspaces/project"
         assert (
             engine.podman("exec", cid, "git", "config", "--global", "user.name") == "CI"

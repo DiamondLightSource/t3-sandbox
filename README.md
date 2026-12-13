@@ -1,27 +1,48 @@
 # t3-sandbox
 
-An unofficial beta project for running [T3 Code](https://github.com/pingdotgg/t3code)
+An unofficial beta for running [T3 Code](https://github.com/pingdotgg/t3code)
 in a project's devcontainer. It is independent of T3 Code's authors.
 
-The Python modules provision a project's devcontainer and provide the Linux
-browser window. There is no launcher command or default image yet.
-The window uses rootless Podman to isolate Chrome, Chromium or Edge on a
-network with only a relay to the local server. The current directory and
-port determine the browser profile.
+Use Linux with uv, rootless Podman and a project with a root Debian or Ubuntu
+devcontainer. For the window you also need a local display and Chrome, Chromium
+or Edge. Set `T3_SANDBOX_BROWSER` to choose the executable.
 
-Run from the **project's own directory** so projects using the same port
-keep separate browser data. Supply the path to this checkout and the running
-T3 Code server's container name and port.
+From the **project directory**, run:
 
 ```sh
-uv run --project /path/to/t3-sandbox python -I -m t3_sandbox.window \
-    --container podman my-project --port 3773
+uv run --project /path/to/t3-sandbox t3-sandbox
 ```
 
-Keep `--container` on shared hosts. Without it, the window skips the check
-that the server belongs to your container. Set `T3_SANDBOX_BROWSER` to
-choose a browser executable.
-Clicked web links can open in your usual browser, so check where they lead.
+Review the devcontainer, especially host commands, mounts and builds, before
+approving. Declining stops the launch. There is no default image yet.
+
+**The shell is outside the jail.** Anything you run there, including code an
+agent changed, has the container's rights. The installed `claude`, `codex`,
+`pi` and `t3` commands run jailed. In the shell, run `t3` to start T3 Code
+in the background. Pair in the confined window using the terminal code.
+Keep the code and the container's `/run/t3-sandbox/t3.log` private.
+Claude, Codex and Pi share the T3 jail and can access each other's settings
+and logins. You may need to enable Pi in T3 Code's settings too.
+
+Closing the window leaves T3 Code running. Run `t3` again to reopen it or
+`t3 stop` to stop the shared server. A second launch opens another shell.
+The last shell asks before stopping T3 Code on exit. Closing its terminal
+also stops the server. The container stays available for reuse.
+
+Use these options with the same host command in the same project directory.
+
+| Option or command | Effect |
+| --- | --- |
+| `--no-browser` | Skip display checks and automatic windows |
+| `window` | Open the running project's confined window from the host |
+| `--port 3773` | Set the project port. Otherwise reuse the saved port or choose a free one |
+| `--recreate` | Replace the container, keeping threads and worktrees |
+| `clean` | Remove the container, keeping threads and worktrees |
+| `clean --threads` | Also delete the T3 volume, including uncommitted worktrees, after confirmation |
+
+Close all project shells before recreating or cleaning. Both operations lose
+manual installs. The window checks that the project container owns the port.
+Clicked web links may open in your usual browser, so check where they lead.
 
 The window and tests come from [claude-sandbox](https://github.com/DiamondLightSource/claude-sandbox)
 under Apache-2.0. You don't need that package on the host.
