@@ -7,6 +7,8 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -104,7 +106,9 @@ def test_timeout(plan: Plan, tmp_path: Path) -> None:
         )
 
 
-@pytest.mark.parametrize("existing", ["foreign", "running", "stopped", "new"])
+@pytest.mark.parametrize(
+    "existing", ["foreign", "running", "stopped", "new", "cleanup"]
+)
 def test_failed_launch(
     plan: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing: str
 ) -> None:
@@ -114,15 +118,17 @@ def test_failed_launch(
 
     def podman(*args: str) -> str:
         if args[0] == "ps":
-            return "" if existing == "new" else CID
+            return "" if existing in ("new", "cleanup") else CID
         changes.append(args)
+        if existing == "cleanup":
+            raise RefusalError("Podman rm timed out")
         return ""
 
     def inspect(cid: str, project: Path) -> Config:
         return {"State": {"Running": existing == "running"}}
 
     def fail(*args: object) -> None:
-        if existing == "new":
+        if existing in ("new", "cleanup"):
             (folder / "created").write_text(CID)
         else:
             assert (folder / "checked").read_text() == CID
@@ -145,9 +151,13 @@ def test_failed_launch(
         match=f"Unrecognised.*podman container inspect {CID}"
         if existing == "foreign"
         else "failed",
-    ):
+    ) as failure:
         container._launch(plan, [], folder, existing == "foreign", 10)
+    if existing == "cleanup":
+        assert str(failure.value) == "failed"
+        assert "Podman rm timed out" in failure.value.__notes__[0]
     assert changes == {
+        "cleanup": [("rm", "-f", "-t", "5", CID)],
         "new": [("rm", "-f", "-t", "5", CID)],
         "stopped": [("stop", "-t", "5", CID)],
     }.get(existing, [])
@@ -318,10 +328,13 @@ with (folder / "lock").open("w") as lock:
 )
 def test_stage_error(plan: Plan, tmp_path: Path, marker: str, phase: str) -> None:
     (tmp_path / marker).touch()
-    script = "import sys; print('sensitive'); sys.exit('sensitive')"
+    message = "postStartCommand"  # Also appears in metadata before setup runs.
+    script = f"import sys; print('sensitive {message}'); sys.exit('sensitive')"
     with pytest.raises(RefusalError, match=phase) as failure:
         container._up([sys.executable, "-c", script], plan, tmp_path, 5)
     assert "sensitive" not in str(failure.value)
+    hint = "postStartCommand" if marker == "exec" else "Dockerfile"
+    assert hint in str(failure.value)
 
 
 def test_installer_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -338,6 +351,7 @@ def test_installer_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     ) as failure:
         container._install(CID)
     assert "sensitive" not in str(failure.value)
+    assert "PyPI" in str(failure.value)
 
 
 def test_label_path(tmp_path: Path) -> None:
@@ -345,3 +359,69 @@ def test_label_path(tmp_path: Path) -> None:
     project.mkdir()
     with pytest.raises(RefusalError, match="cannot contain '='"):
         container.provision(project)
+
+
+def test_recreate_rechecks_after_removal(
+    plan: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = plan.project / ".devcontainer/init.sh"
+    script.parent.mkdir()
+    script.write_text("echo reviewed")
+    config = {"image": "example", "initializeCommand": "sh .devcontainer/init.sh"}
+    plan.file.write_text(json.dumps(config))
+    plan = prepare(plan.project, plan.file, config)
+    (tmp_path / (project_key(plan.project) + ".container")).write_text(
+        f"{CID}\n{container._reuse_key(plan)}"
+    )
+
+    def podman(*args: str) -> str:
+        if args[0] == "rm":
+            script.write_text("echo changed")
+        return CID
+
+    def inspect(*args: object) -> Config:
+        return {}
+
+    def unexpected(*args: object) -> None:
+        pytest.fail("up ran with a changed host script")
+
+    monkeypatch.setattr(container, "podman", podman)
+    monkeypatch.setattr(container, "inspect", inspect)
+    monkeypatch.setattr(container, "_up", unexpected)
+    with pytest.raises(RefusalError, match="changed before startup"):
+        container._launch(plan, [], tmp_path / "private", True, 5)
+
+
+def test_skip_attach_and_frozen_lock(plan: Plan, tmp_path: Path) -> None:
+    plan.file.with_name(".devcontainer-lock.json").write_text("{}")
+    script = """
+import sys
+assert "--skip-post-attach" in sys.argv and "--skip-post-create" not in sys.argv
+assert "--frozen-lockfile" in sys.argv
+print('{"outcome":"error","message":"Lockfile does not match. sensitive"}')
+sys.exit(1)
+"""
+    with pytest.raises(RefusalError, match="regenerate.*lockfile") as failure:
+        container._up([sys.executable, "-c", script], plan, tmp_path, 5)
+    assert "sensitive" not in str(failure.value)
+
+
+def test_inspect_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: str) -> str:
+        raise RefusalError("Podman container timed out")
+
+    monkeypatch.setattr(engine, "podman", fail)
+    with pytest.raises(RefusalError, match="Podman container timed out"):
+        engine.inspect(CID, tmp_path)
+
+
+def test_download_failure(
+    plan: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise urllib.error.URLError("sensitive proxy details")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail)
+    with pytest.raises(RefusalError, match="Cannot download") as failure:
+        tools.devcontainer(tmp_path)
+    assert "sensitive" not in str(failure.value)

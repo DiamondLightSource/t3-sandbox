@@ -39,8 +39,11 @@ such as `~/code/project` to avoid mounting your whole home directory.
 Symlinks in `.devcontainer` are unsupported.
 
 Read `initializeCommand` and the scripts it runs before approving. Scripts
-outside `.devcontainer` can change without a configuration change. Resolved
-arguments may contain secrets. The prompt hides complex shell commands and
+outside `.devcontainer` can change without a configuration change. Avoid
+editing the project during startup. The final approval check runs just before
+the CLI starts and cannot catch later edits.
+
+Resolved arguments may contain secrets. The prompt hides complex commands and
 shows simple command names, build paths and environment key names. Changes
 during review require a fresh read. Host commands require terminal
 approval on every launch. Dockerfile and Feature builds require approval when
@@ -53,9 +56,10 @@ project's approval record to choose again.
 Host initialization and builds can run before inspection. Only approve trusted
 commands, build contexts and Features. The CLI passes through a Podman adapter
 that creates and inspects the container before starting its entrypoint or
-running lifecycle hooks. Unexpected mounts, including extra volumes declared by
-an image, fail inspection. Inspection cannot verify the contents of named
-volumes. Both the container user and effective remote user must be root. A
+running create and start hooks. Provisioning skips `postAttachCommand`.
+That hook belongs to shell attachment. Unexpected mounts, including extra
+volumes declared by an image, fail inspection. Inspection cannot verify the
+contents of named volumes. Both the container user and effective remote user must be root. A
 nonempty project `remoteUser` overrides the last value in image metadata.
 
 Provisioning installs claude-sandbox 5.4.0b4 and T3 Code 0.1.16 inside the
@@ -64,9 +68,16 @@ from the host project. Changes to `remoteEnv` or generated files such as
 `.devcontainer/.env` can trigger another approval without forcing a rebuild.
 
 Use `provision(project, recreate=True)` for container configuration or
-Dockerfile changes. **Recreation removes the old container and manual
-installs before building**, even if the replacement fails. The T3 volume
-survives. A failed reuse leaves an already running container alone.
+Dockerfile changes. Also recreate after editing local Features or files copied
+into the image. The reuse check does not track those inputs.
+
+**Recreation removes the old container and manual installs before building**,
+even if the replacement fails. The T3 volume survives. A failed reuse leaves
+an already running container alone.
+
+An existing Feature lockfile is frozen. If it no longer matches the requested
+Features, review those changes and regenerate the lockfile using the project's
+devcontainer CLI workflow before retrying. Provisioning never updates it.
 
 Startup times out after 20 minutes by default. Installation has a separate
 15-minute limit. Errors identify the stage and hide potentially sensitive

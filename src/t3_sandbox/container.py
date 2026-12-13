@@ -88,22 +88,31 @@ def _install(cid: str) -> None:
             if not source:
                 raise RefusalError(f"Missing host {tool}")
             podman("cp", str(Path(source).resolve()), f"{cid}:/usr/local/bin/{tool}")
-    podman(
-        "exec",
-        "-e",
-        "WITH_T3=1",
-        "-e",
-        f"T3_VERSION={T3}",
-        cid,
-        "uvx",
-        f"claude-sandbox@{SANDBOX}",
-        "install",
-        timeout=900,
-        action=f"Installing claude-sandbox {SANDBOX} and T3 Code {T3}",
-    )
+    try:
+        podman(
+            "exec",
+            "-e",
+            "WITH_T3=1",
+            "-e",
+            f"T3_VERSION={T3}",
+            cid,
+            "uvx",
+            f"claude-sandbox@{SANDBOX}",
+            "install",
+            timeout=900,
+            action=f"Installing claude-sandbox {SANDBOX} and T3 Code {T3}",
+        )
+    except RefusalError as error:
+        raise RefusalError(
+            f"{error}. Check container access to apt repositories, PyPI and "
+            "GitHub releases, and available disk space."
+        ) from None
     # The installer may preserve an older binary after a failed download.
     if not available(f"({READY}) || exit 1"):
-        raise RefusalError("Pinned sandbox or T3 Code installation incomplete")
+        raise RefusalError(
+            "Pinned sandbox or T3 Code installation incomplete. Check GitHub "
+            "release access and the installed T3 binary and managed policy."
+        )
 
 
 def _identity(cid: str, project: Path) -> None:
@@ -139,6 +148,34 @@ def _phase(folder: Path) -> str:
     return "CLI initialization or initializeCommand"
 
 
+def _hint(folder: Path, report: bytes) -> str:
+    # Match known CLI messages, never interpolate the report or its arguments.
+    if b"Lockfile does not" in report:
+        return "Review the Feature versions and regenerate the project lockfile."
+    # Earlier failures may quote metadata containing every configured hook.
+    if (folder / "exec").exists():
+        for hook in (
+            "onCreateCommand",
+            "updateContentCommand",
+            "postCreateCommand",
+            "postStartCommand",
+        ):
+            if hook.encode() in report:
+                return (
+                    f"Check {hook} and its scripts for errors or interactive prompts."
+                )
+        return "Check setup scripts for missing tools and interactive prompts."
+    if (folder / "start").exists():
+        return "Check the image entrypoint and whether the container stays running."
+    if (folder / "create").exists():
+        return "Check bind sources, device access and rootless Podman configuration."
+    if (folder / "build").exists():
+        return "Check the Dockerfile, build context, build arguments and Features."
+    if (folder / "pull").exists():
+        return "Check the image name and registry access."
+    return "Check initializeCommand, Feature resolution and rootless Podman setup."
+
+
 def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
     override = folder / "devcontainer.json"
     override.write_text(json.dumps(plan.override))
@@ -158,6 +195,7 @@ def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
         str(override),
         "--id-label",
         f"{LABEL}={plan.project}",
+        "--skip-post-attach",
         "--buildkit",
         "never",
         "--update-remote-user-uid-default",
@@ -181,7 +219,8 @@ def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
             status = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             raise RefusalError(
-                f"Devcontainer timed out after {timeout}s during {_phase(folder)}"
+                f"Devcontainer timed out after {timeout}s during {_phase(folder)}. "
+                f"{_hint(folder, b'')}"
             ) from None
         finally:
             with suppress(ProcessLookupError):
@@ -189,15 +228,20 @@ def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
             proc.wait(timeout=5)
         if (folder / "refusal").exists():
             raise RefusalError((folder / "refusal").read_text())
+        out.seek(0)
+        report = out.read()
         if status:
             raise RefusalError(
-                f"Devcontainer failed during {_phase(folder)} (exit {status})"
+                f"Devcontainer failed during {_phase(folder)} (exit {status}). "
+                f"{_hint(folder, report)}"
             )
-        out.seek(0)
         try:
-            result = json.loads(out.read().splitlines()[-1])
+            result = json.loads(report.splitlines()[-1])
             if result["outcome"] != "success":
-                raise RefusalError(f"Devcontainer failed during {_phase(folder)}")
+                raise RefusalError(
+                    f"Devcontainer failed during {_phase(folder)}. "
+                    f"{_hint(folder, report)}"
+                )
             cid = container_id(result["containerId"])
             workspace = result["remoteWorkspaceFolder"]
             if (
@@ -249,6 +293,9 @@ def _launch(
             check_inspection(plan, [data])
             stopped = not data["State"]["Running"]
             (folder / "checked").write_text(cid)
+    # Inspection or removing the old container can take several seconds.
+    if fingerprint(plan) != digest:
+        raise RefusalError("Devcontainer changed before startup. Review it again")
     try:
         container = _up(cli, plan, folder, timeout)
         check_inspection(plan, [inspect(container.id, project)])
@@ -257,14 +304,21 @@ def _launch(
         (folder / "record").write_text(f"{container.id}\n{reuse_key}")
         (folder / "record").replace(record)
         return container
-    except BaseException:
-        created = folder / "created"
-        if created.exists():
-            new = container_id(created.read_text().strip())
-            inspect(new, project)
-            podman("rm", "-f", "-t", "5", new)
-        elif cid and stopped:
-            podman("stop", "-t", "5", cid)
+    except BaseException as error:
+        try:
+            created = folder / "created"
+            if created.exists():
+                new = container_id(created.read_text().strip())
+                inspect(new, project)
+                podman("rm", "-f", "-t", "5", new)
+            elif cid and stopped:
+                podman("stop", "-t", "5", cid)
+        except Exception as cleanup:
+            reason = str(cleanup) if isinstance(cleanup, RefusalError) else "I/O error"
+            error.add_note(
+                f"Container cleanup failed ({reason}). Check podman ps -a "
+                "and verify project labels before removing anything."
+            )
         raise
 
 

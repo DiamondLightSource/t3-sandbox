@@ -6,6 +6,7 @@ import os
 import ssl
 import tarfile
 import urllib.request
+from http.client import HTTPException
 from importlib.metadata import distribution
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -24,12 +25,20 @@ def _archive() -> bytes:
         data = archive.read_bytes()
     else:
         rhel = Path("/etc/pki/tls/certs/ca-bundle.crt")
-        context = ssl.create_default_context(
-            cafile=rhel if rhel.is_file() and not os.getenv("SSL_CERT_FILE") else None
-        )
-        url = f"https://registry.npmjs.org/@devcontainers/cli/-/cli-{CLI}.tgz"
-        with urllib.request.urlopen(url, timeout=60, context=context) as response:
-            data = response.read(8 << 20)
+        try:
+            context = ssl.create_default_context(
+                cafile=rhel
+                if rhel.is_file() and not os.getenv("SSL_CERT_FILE")
+                else None
+            )
+            url = f"https://registry.npmjs.org/@devcontainers/cli/-/cli-{CLI}.tgz"
+            with urllib.request.urlopen(url, timeout=60, context=context) as response:
+                data = response.read(8 << 20)
+        except (OSError, HTTPException, ValueError):
+            raise RefusalError(
+                f"Cannot download devcontainer CLI {CLI} from npm. "
+                "Check network access, proxy settings and trusted certificates."
+            ) from None
     if hashlib.sha256(data).hexdigest() != SHA256:
         raise RefusalError(
             "Invalid devcontainer CLI checksum. Clear ~/.cache/t3-sandbox"

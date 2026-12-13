@@ -45,8 +45,9 @@ def container_id(value: str | None) -> str:
 
 
 def inspect(cid: str, project: Path) -> Config:
+    raw = podman("container", "inspect", container_id(cid))
     try:
-        (data,) = json.loads(podman("container", "inspect", container_id(cid)) or "")
+        (data,) = json.loads(raw or "")
         if data["Id"] == cid and data["Config"]["Labels"][LABEL] == str(project):
             return data
     except (KeyError, ValueError, TypeError):

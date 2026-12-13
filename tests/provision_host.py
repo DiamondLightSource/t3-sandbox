@@ -29,10 +29,10 @@ def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     config = project / ".devcontainer.json"
     original = """// CLI must parse JSONC, substitute variables and run the hooks.
     {"image":"docker.io/library/debian:trixie-slim",
-     "postCreateCommand":"touch /created",
-     "postStartCommand":"test -f /created",
+     "postCreateCommand":"touch /created && echo created >> /root/.t3/creates",
+     "postStartCommand":"test -f /created && test $PROJECT = project && touch /started",
      "remoteEnv":{"PROJECT":"${localWorkspaceFolderBasename}"},
-     "postAttachCommand":"test $PROJECT = project && echo started>>/root/.t3/starts"}"""
+     "postAttachCommand":"exit 55"}"""
     volume = f"t3-sandbox-{project_key(project)}"
     cid = None
     try:
@@ -56,7 +56,7 @@ def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         assert (
             engine.podman("exec", cid, "git", "config", "--global", "user.name") == "CI"
         )
-        engine.podman("exec", cid, "test", "-f", "/created")
+        engine.podman("exec", cid, "test", "-f", "/started")
         engine.podman(
             "exec",
             "-w",
@@ -72,12 +72,14 @@ def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
             "exec", "-w", first.workspace, cid, "t3", "policy", "show", timeout=90
         )
         assert container.provision(project) == first
+        engine.podman("exec", cid, "rm", "/started")
         engine.podman("stop", "-t", "2", cid)
         assert container.provision(project) == first
+        engine.podman("exec", cid, "test", "-f", "/started")
         cid = container.provision(project, recreate=True).id
         assert cid != first.id
-        assert engine.podman("exec", cid, "cat", "/root/.t3/starts") == "\n".join(
-            ["started"] * 4
+        assert (
+            engine.podman("exec", cid, "cat", "/root/.t3/creates") == "created\ncreated"
         )
         assert config.read_text() == original
     finally:
