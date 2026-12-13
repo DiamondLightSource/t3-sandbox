@@ -88,3 +88,33 @@ and logins.
 The window, its link handling and their tests are adapted from
 [claude-sandbox](https://github.com/DiamondLightSource/claude-sandbox)
 under Apache-2.0. You don't need that package on the host.
+
+## Share T3 preferences
+
+In the T3 window, check the appearance and theme you use. T3 Code 0.1.16
+keeps window choices in the browser. Enter them once in that project's
+**outer container shell**, for example for Dark and Ocean.
+
+```sh
+t3 preferences save dark ocean
+```
+
+Use `light`, `dark` or `system` and one of `t3-code` (stock), `t3-chat`,
+`grove`, `ocean`, `ember`, `iris` or a published theme ID from `t3 theme show`.
+For a custom theme file, publish it first with `t3 theme set ./forest.json`.
+Omit the theme to use the server's selection. If the server already has
+both defaults, just run `t3 preferences save`.
+
+In another project or image shell, run `t3`. If its server is running,
+run `t3 stop` first. Each changed default applies once per browser profile.
+Later window changes stay local until the corresponding default changes.
+Private server overrides, edited theme files and customised shortcuts win.
+
+Only an explicit save replaces `~/.config/terminal-config/.t3/preferences.json`
+(`/user-terminal-config/.t3/preferences.json` inside the container).
+It includes the selection, up to 32 published colour themes (hex or OKLCH,
+no CSS or images) and simple shortcuts for toggling panels, sidebar,
+terminal, diff and choosing themes. Browser-only custom palettes, fonts,
+separate light/dark themes, commands, logins and workspace state stay out.
+Other projects can change this file. Move it aside to stop inheriting
+updates or recover from invalid data. Existing copies stay private.

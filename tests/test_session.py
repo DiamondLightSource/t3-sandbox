@@ -143,10 +143,14 @@ def helper(tmp_path: Path) -> Path:
     script = Path(session.__file__).with_name("t3-background").read_text()
     helper = tmp_path / "t3-background"
     real = tmp_path / "fake"
+    (tmp_path / "preferences.py").write_text(
+        "import sys\nassert sys.flags.isolated and sys.flags.no_site\n"
+        "assert sys.argv[1:] == ['apply']\n"
+    )
     helper.write_text(
-        script.replace(session.RUN, str(tmp_path)).replace(
-            "/usr/local/bin/t3", str(real)
-        )
+        script.replace(session.RUN, str(tmp_path))
+        .replace("/usr/local/bin/t3", str(real))
+        .replace("/usr/libexec/claude-sandbox/venv/bin/python", sys.executable)
     )
     helper.chmod(0o700)
     real.write_text("""#!/bin/bash

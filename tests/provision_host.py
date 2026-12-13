@@ -94,7 +94,11 @@ def exercise_shell(project: Path, cid: str) -> None:
             time.sleep(1)
         else:
             pytest.fail("postAttachCommand did not start")
-        os.write(master, b'test "$PROJECT" = project && t3 && touch ready\n')
+        os.write(
+            master,
+            b'test "$PROJECT" = project && t3 preferences save dark ocean '
+            b"&& t3 && touch ready\n",
+        )
         for _ in range(90):
             assert child.poll() is None
             if (project / "ready").exists() and session.ready(cid, port):
@@ -103,6 +107,14 @@ def exercise_shell(project: Path, cid: str) -> None:
         else:
             pytest.fail("jailed T3 server did not answer")
         check_private_state(cid)
+        engine.podman(
+            "exec",
+            cid,
+            "/usr/libexec/claude-sandbox/venv/bin/python",
+            "-ISc",
+            "import json; s=json.load(open('/root/.t3/userdata/settings.json')); "
+            "assert s['defaultTheme']=='ocean' and s['defaultAppearance']=='dark'",
+        )
         os.write(master, b"exit\ny\n")
         assert child.wait(timeout=35) == 0
         assert not window.listener(port)
