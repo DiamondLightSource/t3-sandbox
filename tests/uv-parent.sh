@@ -19,6 +19,7 @@ with zipfile.ZipFile(name + "-1-py3-none-any.whl", "w") as wheel:
 PY
     wheel=only_$name-1-py3-none-any.whl
     if uv pip install --offline "$wheel"; then exit 1; fi
+    if uv --preview-features pylock pip install --offline "$wheel"; then exit 1; fi
     uv pip list --offline --python .venv/bin/python
     # This is a script argument, not the pip subcommand. It must work before sync.
     uv run --offline python -c 'import sys; assert sys.argv[1] == "pip"' pip
@@ -36,3 +37,13 @@ assert [n for n in ("one", "two") if importlib.util.find_spec("only_" + n)] == [
 PY
     cd ..
 done
+
+# A shell activation survives cd. Syncing two must not remove one's packages.
+cd one
+active="$PWD/.venv"
+VIRTUAL_ENV="$active" uv pip install --offline only_one-1-py3-none-any.whl
+cd ../two
+VIRTUAL_ENV="$active" uv sync --offline
+../one/.venv/bin/python -I -c 'import only_one'
+# Exact sync removed the extra package from two. Restore it for recreation checks.
+uv pip install --offline only_two-1-py3-none-any.whl

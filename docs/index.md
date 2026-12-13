@@ -72,10 +72,13 @@ Conflicting values block launch. Review the precautions below. Setup can
 partially succeed and cleanup leaves those host changes in place.
 
 Run `uv sync` and `uv run python` **from inside the clone or its worktree**.
-Run `uv sync` before `uv pip`. By default, linked worktrees of one clone
+Run `uv sync` before `uv pip`. Without a pyproject.toml, run plain `uv venv`
+to create the cached environment first. By default, linked worktrees of one clone
 share its cached environment, leaving host `.venv` directories alone.
 To override it, set `UV_PROJECT_ENVIRONMENT` to a distinct absolute path
-or activate a dedicated environment such as tox's. Use `cd` to switch
+for `uv sync` and `uv run`. An activated environment still affects `uv pip`
+and explicit `--active` commands after you change directories. Deactivate
+it before switching repositories. Use `cd` to switch
 projects. The wrapper rejects `--project` and `--directory`. Use `--` before
 a child command that takes these flags. Bare Python commands do not switch
 environments. Non-Git folders use the shared parent environment.

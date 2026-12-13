@@ -160,6 +160,8 @@ def _children(project: Path) -> dict[Path, str]:
         if child.is_symlink() or not child.is_dir():
             continue
         common = child / ".git"
+        if not os.access(child, os.X_OK):
+            raise RefusalError(f"Cannot search child folder {ascii(str(child))}")
         if not common.is_symlink() and not common.exists():
             continue
         if not common.is_symlink() and common.is_file():

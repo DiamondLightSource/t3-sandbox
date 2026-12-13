@@ -708,6 +708,8 @@ def test_parent_uv(tmp_path: Path) -> None:
     for variable in ("UV_PROJECT_ENVIRONMENT", "VIRTUAL_ENV"):
         custom = tmp_path / variable
         selected = dict(env, **{variable: str(custom)})
+        if variable == "VIRTUAL_ENV":
+            subprocess.run(["uv", "venv", str(custom)], cwd=repo, env=env, check=True)
         subprocess.run(["uv", "sync"], cwd=repo, env=selected, check=True)
         assert (custom / "pyvenv.cfg").exists()
         subprocess.run(
@@ -719,3 +721,15 @@ def test_parent_uv(tmp_path: Path) -> None:
         subprocess.run(
             [custom / "bin/python", "-I", "-c", "import only_two"], check=True
         )
+
+    # A clone with no pyproject.toml can still use pip without a host .venv.
+    plain = tmp_path / "plain"
+    subprocess.run(["git", "init", "-q", str(plain)], env=env, check=True)
+    subprocess.run(["uv", "venv"], cwd=plain, env=env, check=True)
+    subprocess.run(
+        ["uv", "pip", "install", str(repo / "only_two-1-py3-none-any.whl")],
+        cwd=plain,
+        env=env,
+        check=True,
+    )
+    assert not (plain / ".venv").exists()

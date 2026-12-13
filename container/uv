@@ -4,7 +4,7 @@ set -euo pipefail
 # The jail clears the container environment but sees the read-only image tools.
 if [[ -f /usr/local/libexec/t3-multi ]]; then
     require_cd() {
-        echo "t3-sandbox: cd into the repository before running uv (no --project or --directory)" >&2
+        echo "t3-sandbox: cd into the repository before running uv; use -- before a child command with --project or --directory" >&2
         exit 1
     }
     [[ -z ${UV_PROJECT:-} && -z ${UV_WORKING_DIR:-} ]] || require_cd
@@ -21,7 +21,7 @@ if [[ -f /usr/local/libexec/t3-multi ]]; then
             continue
         fi
         case "$arg" in
-            --color|--config-file|--allow-insecure-host|--cache-dir) skip_value=true ;;
+            --preview-features|--color|--config-file|--allow-insecure-host|--cache-dir) skip_value=true ;;
             -*) ;;
             *) subcommand=$arg ;;
         esac
@@ -45,7 +45,11 @@ if [[ -f /usr/local/libexec/t3-multi ]]; then
                 unset "$var"
             fi
         done
-        export UV_PROJECT_ENVIRONMENT=${UV_PROJECT_ENVIRONMENT:-${VIRTUAL_ENV:-$cache}}
+        # Activation survives cd. Let uv decide when to use it (pip, --active).
+        export UV_PROJECT_ENVIRONMENT=${UV_PROJECT_ENVIRONMENT:-$cache}
+        if [[ $# == 1 && $1 == venv ]]; then
+            set -- venv "$UV_PROJECT_ENVIRONMENT"
+        fi
         export VIRTUAL_ENV=${VIRTUAL_ENV:-$UV_PROJECT_ENVIRONMENT}
     fi
     # A missing VIRTUAL_ENV lets uv pip discover a host .venv instead.
