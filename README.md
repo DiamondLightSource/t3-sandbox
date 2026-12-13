@@ -5,8 +5,9 @@ in a project's devcontainer. It is independent of T3 Code's authors.
 
 The Python modules provision a project's devcontainer and provide the Linux
 browser window. There is no launcher command or default image yet.
-The window uses rootless Podman to isolate Chrome, Chromium or Edge on a network with only a relay to the
-local server. The current directory and port determine the browser profile.
+The window uses rootless Podman to isolate Chrome, Chromium or Edge on a
+network with only a relay to the local server. The current directory and
+port determine the browser profile.
 
 Run from the **project's own directory** so projects using the same port
 keep separate browser data. Supply the path to this checkout and the running

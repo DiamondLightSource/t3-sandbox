@@ -1,9 +1,11 @@
 """Podman adapter for devcontainer up. Only an inspected ID can start or exec."""
 
+import ctypes
 import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -101,7 +103,7 @@ def guarded(folder: Path, args: list[str]) -> list[str]:
             (folder / "start").touch()
             return args
         if args[:2] == ["exec", "-i"]:
-            i = 2
+            i = 3 if args[2:3] == ["-t"] else 2
             while i < len(args) and args[i] in ("-u", "-e", "-w"):
                 i += 2
             if i < len(args) and args[i] == cid:
@@ -123,6 +125,15 @@ if __name__ == "__main__":
     folder = Path(sys.argv[1])
     try:
         arguments = guarded(folder, sys.argv[2:])
+        if arguments[0] == "events" or arguments[:2] == ["start", "--attach"]:
+            # Linux delivers SIGKILL only to this client when the CLI exits.
+            # It cannot be proxied into the container. Check after arming to
+            # catch a CLI that already exited, without ever signalling a saved PID.
+            pr_set_pdeathsig = 1
+            if ctypes.CDLL(None).prctl(pr_set_pdeathsig, signal.SIGKILL, 0, 0, 0):
+                raise RefusalError("Cannot bind Podman client lifetime to the CLI")
+            if str(os.getppid()) != os.environ.get("T3_SANDBOX_UP_PID"):
+                raise RefusalError("Podman client lost its devcontainer CLI parent")
     except RefusalError as error:
         (folder / "refusal").write_text(str(error))
         sys.exit(1)

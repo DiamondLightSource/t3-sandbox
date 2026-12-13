@@ -7,6 +7,7 @@ import os
 import shutil
 import signal
 import subprocess
+import time
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -176,6 +177,47 @@ def _hint(folder: Path, report: bytes) -> str:
     return "Check initializeCommand, Feature resolution and rootless Podman setup."
 
 
+@contextmanager
+def _cli_session(
+    args: list[str], out: int, folder: Path, timeout: float
+) -> Generator[int, None, None]:
+    # exec keeps the shell's PID. The adapter checks its parent even when a
+    # pseudo-terminal puts it in a separate session.
+    try:
+        proc = subprocess.Popen(
+            ["/bin/sh", "-c", 'export T3_SANDBOX_UP_PID=$$; exec "$@"', "up", *args],
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        raise RefusalError("Cannot start devcontainer CLI") from None
+    try:
+        # Keep the session leader unreaped through result validation. Its PID
+        # cannot be reused for an unrelated process group during cleanup.
+        deadline = time.monotonic() + timeout
+        while True:
+            status = os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+            if status is not None:
+                break
+            if time.monotonic() >= deadline:
+                raise RefusalError(
+                    f"Devcontainer timed out after {timeout}s during {_phase(folder)}. "
+                    f"{_hint(folder, b'')}"
+                )
+            time.sleep(0.05)
+        yield status.si_status
+    except ChildProcessError:
+        raise RefusalError("Lost the devcontainer CLI child process") from None
+    except BaseException:
+        with suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        raise
+    finally:
+        proc.wait(timeout=5)
+
+
 def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
     override = folder / "devcontainer.json"
     override.write_text(json.dumps(plan.override))
@@ -202,30 +244,11 @@ def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
         "never",
         "--frozen-lockfile" if lockfile.exists() else "--no-lockfile",
     ]
-    # An attached start or events watcher can inherit the output descriptors.
-    # Don't wait for EOF from them or let them survive an interrupted up.
-    with TemporaryFile() as out:
-        try:
-            proc = subprocess.Popen(
-                args,
-                stdin=subprocess.DEVNULL,
-                stdout=out,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-        except OSError:
-            raise RefusalError("Cannot start devcontainer CLI") from None
-        try:
-            status = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            raise RefusalError(
-                f"Devcontainer timed out after {timeout}s during {_phase(folder)}. "
-                f"{_hint(folder, b'')}"
-            ) from None
-        finally:
-            with suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait(timeout=5)
+    # Approved helpers may retain stdout. Read the result without waiting for EOF.
+    with (
+        TemporaryFile() as out,
+        _cli_session(args, out.fileno(), folder, timeout) as status,
+    ):
         if (folder / "refusal").exists():
             raise RefusalError((folder / "refusal").read_text())
         out.seek(0)

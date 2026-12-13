@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import os
 import shutil
 import signal
 import subprocess
@@ -90,13 +91,83 @@ def test_gate(plan: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         run,
         ["start", "other"],
         ["exec", "-i", "other", CID],
+        ["exec", "-i", "-t", "-u", "root", "other", CID],
         ["rm", CID],
         ["build", "."],
     ):
         with pytest.raises(RefusalError):
             engine.guarded(tmp_path, args)
-    for args in (["start", CID], ["exec", "-i", "-u", "root", CID, "/bin/sh"]):
+    for args in (
+        ["start", CID],
+        ["exec", "-i", "-u", "root", CID, "/bin/sh"],
+        ["exec", "-i", "-t", "-u", "root", "-w", "/", CID, "/bin/sh"],
+    ):
         assert engine.guarded(tmp_path, args) == args
+
+
+@pytest.mark.parametrize("success", [True, False])
+def test_up_child_lifetimes(
+    plan: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, success: bool
+) -> None:
+    # Each child holds a lock until it dies. Only the approved helper should
+    # outlive a successful CLI. Neither may survive a rejected CLI result.
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    podman = tools / "podman"
+    podman.write_text("""#!/usr/bin/env python3
+import fcntl, pathlib, sys, time
+root = pathlib.Path(__file__).parent.parent
+with (root / sys.argv[1]).open("w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    (root / (sys.argv[1] + ".ready")).touch()
+    for _ in range(500):
+        if (root / "release").exists():
+            break
+        time.sleep(0.02)
+""")
+    podman.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    script = f"""
+import json, pathlib, subprocess, sys, time
+adapter = sys.argv[sys.argv.index("--docker-path") + 1]
+root = pathlib.Path(adapter).parent
+(root / "checked").write_text({CID!r})
+subprocess.Popen(["podman", "helper"])
+subprocess.Popen([adapter, "events"])
+while not all((root / (name + ".ready")).exists() for name in ("helper", "events")):
+    time.sleep(0.01)
+print(json.dumps(dict(outcome="success", containerId={CID!r}, remoteUser="root",
+                      remoteWorkspaceFolder={"/project" if success else ""!r})))
+"""
+    cli = [sys.executable, "-c", script]
+    try:
+        if success:
+            assert container._up(cli, plan, tmp_path, 5).id == CID
+        else:
+            with pytest.raises(RefusalError, match="Unexpected devcontainer result"):
+                container._up(cli, plan, tmp_path, 5)
+        for name in ("events", "helper"):
+            with (tmp_path / name).open() as lock:
+                if success and name == "helper":
+                    with pytest.raises(BlockingIOError):
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                else:
+                    _wait_unlocked(lock.fileno())
+    finally:
+        (tmp_path / "release").touch()
+        if (tmp_path / "helper.ready").exists():
+            with (tmp_path / "helper").open() as helper:
+                _wait_unlocked(helper.fileno())
+
+
+def _wait_unlocked(fd: int) -> None:
+    for _ in range(100):
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            time.sleep(0.01)
+    pytest.fail("Child process survived cleanup")
 
 
 def test_timeout(plan: Plan, tmp_path: Path) -> None:
@@ -313,14 +384,7 @@ with (folder / "lock").open("w") as lock:
     assert signal.getsignal(sig) == before
     assert calls[1:] == [("rm", "-f", "-t", "5", CID)]
     with (tmp_path / "lock").open() as lock:
-        for _ in range(100):
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                time.sleep(0.01)
-        else:
-            pytest.fail("CLI or hook survived interruption")
+        _wait_unlocked(lock.fileno())
 
 
 @pytest.mark.parametrize(
