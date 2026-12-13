@@ -716,7 +716,13 @@ def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -I -m t3_sandbox.window")
     arguments(parser)
     parser.add_argument("--wait", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--container", nargs=2, default=(), help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--container",
+        nargs=2,
+        metavar=("ENGINE", "NAME"),
+        default=(),
+        help="verify that this container owns the server port (unchecked if omitted)",
+    )
     ns = parser.parse_args(argv)
     if ns.wait:
         return run_waiting(ns.port, container=ns.container)
