@@ -1,9 +1,9 @@
 # Migrate a T3 project from claude-sandbox
 
-Migration is optional. The window alone cannot import threads. This revision
-can plan a devcontainer but cannot launch it yet. **Wait for a verified target
-plan and a way to test it on the host before copying.** Start fresh if you
-don't need the old state. Keep the old launcher and volume for recovery.
+Migration is optional. Start fresh if you don't need the old state. Otherwise,
+keep the old launcher and volume for recovery and rehearse the whole procedure
+on a disposable project on your host first. **Do not launch the target before
+copying.** Startup can create the volume and block migration.
 
 ## Identify both ends
 
@@ -40,8 +40,7 @@ Threads, settings and T3 worktree files live in the volume. Browser pairing
 uses a separate profile keyed by resolved project and port. Under
 `$XDG_STATE_HOME` (default `~/.local/state`), the old windows use
 `claude-sandbox` and the new one uses `t3-sandbox`. Use the new server's
-actual port
-and pair again if prompted. Never copy profiles, shared terminal logins or
+actual port and pair again if prompted. Never copy profiles, shared logins or
 the host's `~/.t3`. Keep pairing codes, inspection output and backups private.
 
 ## Check paths before copying
@@ -49,10 +48,15 @@ the host's `~/.t3`. Keep pairing codes, inspection output and backups private.
 In the old environment record `git worktree list --porcelain` and, in each
 linked worktree, `git rev-parse --absolute-git-dir --git-common-dir` and
 `git status --short`. Save staged and unstaged changes and untracked files
-separately. A linked worktree's `.git` file points to administrative data in the
-repository's common Git directory. The registration includes the linked
-index and a pointer back to the worktree. Copying the volume alone
-cannot recreate it.
+separately. A linked worktree's `.git` file points into the repository's
+common Git directory, which holds the worktree's index and a pointer back
+to its files. Copying the volume alone cannot recreate this registration.
+
+The beta's host path usually differs from the new `/workspaces/<basename>`
+default. To keep linked worktrees usable, review and approve a
+`workspaceMount` that binds the same checkout at its exact old container
+path and set `workspaceFolder` to the old project folder. The prototype's
+devcontainer may already match. Verify both paths in the resolved plan.
 
 Stop if the target cannot see the same checkout, registrations and absolute
 paths, including any external common directory for a linked project. Don't
@@ -105,26 +109,37 @@ custom mounts or uncertain identity. Never fix this with recursive chown.
   test "$dst" != "$src"
   first=$(podman unshare find "$dst" -mindepth 1 -print -quit)
   test -z "$first"
+  # tar -k leaves the existing volume root's mode untouched.
+  mode=$(podman unshare stat -c %a "$src")
+  podman unshare chmod "$mode" "$dst"
   podman unshare tar -C "$dst" --numeric-owner --same-owner -xpkf - < "$backup/state.tar"
   podman unshare tar -C "$dst" --numeric-owner -df - < "$backup/state.tar"
 )
 ```
 
-On any error leave both volumes alone, including a partial target. Check
-ownership and modes again before startup. The archive may contain credentials.
-Keep it private and never extract an untrusted archive.
+Check ownership and modes again before startup. The archive may contain
+credentials. Keep it private and never extract an untrusted archive.
+
+**On any error, do not launch the target.** To retry, first confirm that
+this attempt successfully created the failed volume. Match its name,
+creation time and mountpoint with `podman volume inspect`. Verify that no
+process uses it and `podman ps -a --filter volume=NAME` lists no containers.
+Only then remove that newly created copy with `podman volume rm NAME`
+without force and restart the procedure. Never remove the source or a
+pre-existing volume. If uncertain, leave both alone.
 
 ## Verify or roll back
 
-First rehearse on a disposable project with a known thread, a linked worktree,
-an uncommitted edit and an untracked file. Verify the target container's actual
-mounts and server identity before pairing. Open the thread, compare the files
+Use a known thread, a linked worktree, an uncommitted edit and an untracked
+file for the rehearsal. Verify the target container's actual mounts and
+server identity before pairing. Open the thread, compare the files
 and repeat the Git checks above. Recreate only the target container with the
 same volume and repeat. Thread compatibility and reopening after recreation
 require this host test.
 
-If anything fails, stop the new writers, save any new edits separately and
-return to the old launcher, original paths and untouched source volume.
-Check the shared repository against its backup before resuming. Recover any
-damaged registrations from that backup with writers stopped. Never run both
-copies together or copy upgraded state back over the original.
+To roll back, stop all writers. Save target commits in a separate repository
+and back up new edits, including staged and untracked files. Both environments
+share Git metadata. Restore each affected worktree's branch tip, HEAD,
+index and registration from the pre-copy backup before resuming with the
+old files. Verify the original paths and Git status in the old environment.
+Never run both copies together or write upgraded state back to the source.
