@@ -1,0 +1,32 @@
+[build-system]
+requires = ["hatchling>=1.27", "hatch-vcs>=0.4"]
+build-backend = "hatchling.build"
+
+[project]
+name = "t3-sandbox"
+dynamic = ["version"]
+description = "A confined browser window for T3 Code on Linux"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+
+[dependency-groups]
+dev = ["pyright", "pytest", "ruff"]
+
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/uv.lock"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--strict-config"]
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "UP", "W"]
+
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.11"
+typeCheckingMode = "strict"
