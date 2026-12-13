@@ -9,7 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from t3_sandbox import container, engine
+from t3_sandbox import cli, container, engine
 from t3_sandbox.config import project_key
 
 
@@ -52,6 +52,7 @@ def test_linked_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             ["git", "-C", str(main), *args], text=True
         ).strip()
 
+    git("config", "--local", "gc.pruneExpire", "never")
     git("config", "user.name", "Test")
     git("config", "user.email", "test@example.invalid")
     git("commit", "-qm", "initial", "--allow-empty")
@@ -84,8 +85,15 @@ echo {path.name} > staged
 git add staged
 git worktree add --detach {tree} HEAD
 cd {tree}
-echo {path.name} > pending
+git commit --allow-empty -qm private-{path.name}
+echo private-{path.name} > pending
 git add pending
+for oid in $(git rev-parse HEAD :pending); do
+    objects=$(git rev-parse --git-common-dir)/objects
+    object=$objects/$(echo "$oid" | cut -c1-2)/$(echo "$oid" | cut -c3-)
+    test -f "$object"
+    touch -d '60 days ago' "$object"
+done
 echo edited >> pending
 echo {path.name} > /root/.t3/thread-check
 """,
@@ -100,8 +108,8 @@ git worktree prune
 test "$(git show :staged)" = {path.name}
 test "$(cat /root/.t3/thread-check)" = {path.name}
 cd {tree}
-git rev-parse --verify HEAD
-test "$(git show :pending)" = {path.name}
+test "$(git log -1 --format=%s)" = private-{path.name}
+test "$(git show :pending)" = private-{path.name}
 test "$(tail -1 pending)" = edited
 test "$(git status --porcelain)" = 'AM pending'
 test "$(cat "$(git rev-parse --absolute-git-dir)/gitdir")" = "$PWD/.git"
@@ -111,6 +119,7 @@ test "$(cat "$(git rev-parse --absolute-git-dir)/gitdir")" = "$PWD/.git"
     try:
         create(main)
         git("worktree", "prune")
+        git("gc")
         for path in (first, second):
             git("worktree", "add", "-q", str(path))
             create(path)
@@ -118,6 +127,11 @@ test "$(cat "$(git rev-parse --absolute-git-dir)/gitdir")" = "$PWD/.git"
         git("worktree", "add", "-q", str(future))
         (future / "staged").write_text("future")
         git("-C", str(future), "add", "staged")
+        staged = git("-C", str(future), "rev-parse", ":staged")
+        os.utime(main / ".git/objects" / staged[:2] / staged[2:], (1, 1))
+        jailed(
+            running[main], 'test "$(git config --get gc.pruneExpire)" = never && git gc'
+        )
         for path in running:
             check(path)
         git("worktree", "prune")
@@ -130,16 +144,13 @@ test "$(cat "$(git rev-parse --absolute-git-dir)/gitdir")" = "$PWD/.git"
             assert git("-C", str(path), "show", ":staged") == path.name
             assert git("-C", str(path), "rev-parse", "HEAD") == git("rev-parse", "HEAD")
     finally:
-        for path, cid in running.items():
+        for path in running:
             key = project_key(path, True)
-            engine.podman("rm", "-f", cid)
-            engine.podman(
-                "volume",
-                "rm",
-                f"t3-sandbox-{key}",
-                f"t3-sandbox-cache-{key}",
-                f"t3-sandbox-git-{key}",
-            )
-            (
+            record = (
                 Path.home() / ".local/state/t3-sandbox/approvals" / f"{key}.container"
-            ).unlink()
+            )
+            monkeypatch.setattr(sys, "stdin", Terminal("delete"))
+            assert cli.clean(path, record, threads=True, image=True) == 0
+            for name in (f"t3-sandbox-{key}", f"t3-sandbox-git-{key}"):
+                assert engine.podman("volume", "exists", name, optional=True) is None
+            engine.podman("volume", "rm", f"t3-sandbox-cache-{key}")

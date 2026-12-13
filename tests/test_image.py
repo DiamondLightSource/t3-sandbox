@@ -7,7 +7,7 @@ import subprocess
 import sys
 from io import StringIO
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 
@@ -66,20 +66,19 @@ def test_selection(project: Path, monkeypatch: pytest.MonkeyPatch, mode: str) ->
     monkeypatch.setattr(container, "wait_ready", Mock())
     monkeypatch.setattr(session, "attach", Mock(return_value=0))
 
-    def read(*args: object) -> Plan:
+    def read(*args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         assert mode not in ("forced", "missing")
-        return prepare(
-            project,
-            file,
-            {
-                "image": "rejected",
-                "privileged": mode == "refused",
-                "initializeCommand": "touch rejected",
-                "postAttachCommand": "rejected",
-                "mounts": ["type=volume,src=rejected,dst=/rejected"],
-                "remoteEnv": {"X": "rejected"},
-                "workspaceFolder": "/workspaces/original",
-            },
+        config = {
+            "image": "rejected",
+            "privileged": mode == "refused",
+            "initializeCommand": "touch rejected",
+            "postAttachCommand": "rejected",
+            "mounts": ["type=volume,src=rejected,dst=/rejected"],
+            "remoteEnv": {"X": "rejected"},
+            "workspaceFolder": "/workspaces/original",
+        }
+        return subprocess.CompletedProcess(
+            ["cli"], 0, stdout=json.dumps({"configuration": config}).encode()
         )
 
     def up(
@@ -103,7 +102,7 @@ def test_selection(project: Path, monkeypatch: pytest.MonkeyPatch, mode: str) ->
             CID, plan.override["workspaceFolder"], image=plan.image
         )
 
-    monkeypatch.setattr(container, "read_config", read)
+    monkeypatch.setattr(subprocess, "run", read)
     monkeypatch.setattr(container, "_up", up)
     args = argparse.Namespace(
         action="shell",
@@ -205,6 +204,7 @@ def test_worktrees(
         "initial",
         "--allow-empty",
     )
+    git("config", "--local", "gc.pruneExpire", "never")
     common = project / ".git"
     plans: list[Plan] = []
     for name in ("first", "second"):
@@ -241,6 +241,11 @@ def test_worktrees(
     assert len(volumes[0] | volumes[1]) == 6
     for plan in plans:
         assert git("-C", str(plan.project), "ls-files") == plan.project.name
+    git("config", "extensions.worktreeConfig", "true")
+    git("-C", str(plans[0].project), "config", "--worktree", "gc.pruneExpire", "now")
+    monkeypatch.setattr(sys, "stdin", Terminal("yes"))
+    with pytest.raises(RefusalError, match="gc.pruneExpire"):
+        image.image_plan(plans[0].project, tmp_path, IMAGE)
     with monkeypatch.context() as patch:
         patch.setattr(subprocess, "run", Mock(return_value=Mock(stdout=b"")))
         with pytest.raises(RefusalError, match="verify"):
@@ -325,12 +330,15 @@ def test_image_actions(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "stdin", Terminal("delete"))
     assert cli.launch(project, args) == 0
     podman.assert_any_call("volume", "rm", "t3-sandbox-" + key)
-    podman.assert_called_with("volume", "rm", "--ignore", "t3-sandbox-git-" + key)
+    podman.assert_called_with(
+        "volume", "rm", "t3-sandbox-git-" + key, optional=True, action=ANY
+    )
     assert project_record.exists()
 
 
-def test_hangup_does_not_select_image(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("failure", ["hangup", "timeout", "read", "exit"])
+def test_read_failure_does_not_select_image(
+    project: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     (project / ".devcontainer.json").write_text('{"image":"example"}')
     monkeypatch.chdir(project)
@@ -348,10 +356,16 @@ def test_hangup_does_not_select_image(
     fallback = Mock()
     monkeypatch.setattr(container, "image_plan", fallback)
 
-    def hangup(*args: object, **kwargs: object) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired("cli", 60)
+        if failure == "read":
+            raise OSError("temporary read error")
+        if failure == "exit":
+            raise subprocess.CalledProcessError(1, "cli")
         signal.raise_signal(signal.SIGHUP)
 
-    monkeypatch.setattr(subprocess, "run", hangup)
+    monkeypatch.setattr(subprocess, "run", fail)
     assert cli.main() == 1
     fallback.assert_not_called()
 
@@ -401,6 +415,12 @@ def test_main_registry(
         "--allow-empty",
     )
     registry = project / ".git/worktrees"
+    before_config = (project / ".git/config").read_bytes()
+    with pytest.raises(RefusalError, match="git config --local gc.pruneExpire never"):
+        image.image_plan(project, tmp_path, IMAGE)
+    assert (project / ".git/config").read_bytes() == before_config
+    assert not registry.exists()
+    git("config", "--local", "gc.pruneExpire", "never")
     monkeypatch.setattr(sys, "stdin", Terminal("no"))
     monkeypatch.setattr(sys, "stdout", Terminal())
     with pytest.raises(RefusalError, match="declined"):
@@ -421,38 +441,67 @@ def test_main_registry(
     worktrees.check_registry(plan, [bind])
     with pytest.raises(RefusalError, match="private Git"):
         worktrees.check_registry(plan, [bind.removesuffix(":nocopy")])
+    git("config", "gc.pruneExpire", "now")
+    with pytest.raises(RefusalError, match="gc.pruneExpire"):
+        worktrees.check_registry(plan, [bind])
+    git("config", "gc.pruneExpire", "never")
+
     # Exercise both views with real Git, switching directories here in lieu
     # of the nested mounts used by the rootless host test.
+    def stage(path: Path, value: str) -> str:
+        git("worktree", "add", "--detach", "-q", str(path))
+        git(
+            "-C",
+            str(path),
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            value,
+        )
+        (path / "staged").write_text(value)
+        git("-C", str(path), "add", "staged")
+        head = git("-C", str(path), "rev-parse", "HEAD")
+        for oid in (head, git("-C", str(path), "rev-parse", ":staged")):
+            os.utime(project / ".git/objects" / oid[:2] / oid[2:], (1, 1))
+        return head
+
     peer = tmp_path / "peer"
-    git("worktree", "add", "-q", str(peer))
-    (peer / "staged").write_text("peer")
-    git("-C", str(peer), "add", "staged")
+    peer_head = stage(peer, "peer")
     host = tmp_path / "host"
     private = tmp_path / "private"
     registry.rename(host)
-    tree = tmp_path / "tree"
-    git("worktree", "add", "--detach", "-q", str(tree))
-    (tree / "staged").write_text("T3")
-    git("-C", str(tree), "add", "staged")
-    (tree / "staged").write_text("edited")
     peer.rename(tmp_path / "hidden-peer")
     git("worktree", "prune")
+    git("gc")
+    tree = tmp_path / "tree"
+    tree_head = stage(tree, "T3")
+    (tree / "staged").write_text("edited")
     registry.rename(private)
     host.rename(registry)
     (tmp_path / "hidden-peer").rename(peer)
     tree.rename(tmp_path / "hidden-tree")
-    git("worktree", "prune")
     assert git("-C", str(peer), "show", ":staged") == "peer"
+    assert git("-C", str(peer), "cat-file", "-t", peer_head) == "commit"
+    git("worktree", "prune")
+    git("gc")
     registry.rename(host)
     private.rename(registry)
     (tmp_path / "hidden-tree").rename(tree)
     assert git("-C", str(tree), "show", ":staged") == "T3"
+    assert git("-C", str(tree), "cat-file", "-t", tree_head) == "commit"
     assert (tree / "staged").read_text() == "edited"
 
 
 def test_git_mount_symlinks(project: Path, tmp_path: Path) -> None:
     dot = project / ".git"
-    dot.mkdir()
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    subprocess.run(
+        ["git", "-C", str(project), "config", "gc.pruneExpire", "never"], check=True
+    )
     target = tmp_path / "other"
     target.mkdir()
     registry = dot / "worktrees"
@@ -465,3 +514,28 @@ def test_git_mount_symlinks(project: Path, tmp_path: Path) -> None:
     with pytest.raises(RefusalError, match="lock directory"):
         image.image_plan(project, tmp_path, IMAGE)
     assert not list(target.iterdir())
+
+
+@pytest.mark.parametrize("status", [1, 2, 125])
+def test_clean_missing_registry_only(
+    project: Path, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    key = project_key(project, True)
+    record = project.parent / "record"
+    record.write_text(CID)
+    monkeypatch.setattr(cli, "existing", Mock(return_value=CID))
+    monkeypatch.setattr(sys, "stdin", Terminal("delete"))
+    registry = "t3-sandbox-git-" + key
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if command[-1] == registry:
+            assert command == ["podman", "volume", "rm", registry]
+            return subprocess.CompletedProcess(command, status, stdout="")
+        return subprocess.CompletedProcess(command, 0, stdout="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    if status == 1:
+        assert cli.clean(project, record, threads=True, image=True) == 0
+    else:
+        with pytest.raises(RefusalError, match=f"{registry} failed .*exit {status}"):
+            cli.clean(project, record, threads=True, image=True)

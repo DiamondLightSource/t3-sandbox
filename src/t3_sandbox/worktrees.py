@@ -9,6 +9,48 @@ from pathlib import Path
 from .config import Plan, RefusalError, mount_fields, project_key
 
 
+def _git(directory: Path, *args: str) -> bytes:
+    # Ignore inherited GIT_DIR, Git config overrides and the caller's cwd.
+    return subprocess.run(
+        ["git", "--git-dir", str(directory), *args],
+        cwd="/",
+        env={
+            "PATH": os.defpath,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+        },
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=True,
+        timeout=10,
+    ).stdout
+
+
+def _require_retention(common: Path, admin: Path | None) -> None:
+    # An include or per-worktree setting alone cannot protect invisible peers.
+    config = common / "config"
+    key = "gc.pruneExpire"
+    try:
+        if (
+            not config.is_symlink()
+            and config.is_file()
+            and _git(common, "config", "--local", "--no-includes", "--get-all", key)
+            == b"never\n"
+            and all(
+                _git(directory, "config", "--includes", "--get", key) == b"never\n"
+                for directory in {common, admin or common}
+            )
+        ):
+            return
+    except (OSError, subprocess.SubprocessError):
+        pass
+    raise RefusalError(
+        "Private worktrees need Git to retain unreachable objects. In a trusted "
+        "checkout run 'git config --local gc.pruneExpire never' and remove "
+        "conflicting overrides. This can increase disk usage."
+    )
+
+
 def linked_admin(project: Path) -> Path | None:
     """Accept only Git's standard absolute linked-checkout layout, both ways."""
     dot = project / ".git"
@@ -48,20 +90,7 @@ def linked_admin(project: Path) -> Path | None:
                 or file.read_text().removesuffix("\n") != expected
             ):
                 raise error
-        # Ignore inherited GIT_DIR, Git config overrides and the caller's cwd.
-        listing = subprocess.run(
-            ["git", "--git-dir", str(common), "worktree", "list", "--porcelain", "-z"],
-            cwd="/",
-            env={
-                "PATH": os.defpath,
-                "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_CONFIG_GLOBAL": "/dev/null",
-            },
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            check=True,
-            timeout=10,
-        ).stdout
+        listing = _git(common, "worktree", "list", "--porcelain", "-z")
         if b"worktree " + bytes(project) not in listing.split(b"\0"):
             raise error
     except (OSError, UnicodeError, subprocess.SubprocessError, RuntimeError):
@@ -126,6 +155,7 @@ def private_registry(plan: Plan, admin: Path | None) -> Plan:
     registry = common / "worktrees"
     if registry.is_symlink() or ":" in str(registry):
         raise RefusalError("Unsafe Git worktrees mount point")
+    _require_retention(common, admin)
     name = "t3-sandbox-git-" + project_key(plan.project, True)
     volume = mount_fields({"type": "volume", "source": name, "target": str(registry)})
     extra = [volume]
@@ -162,3 +192,4 @@ def check_registry(plan: Plan, binds: list[str]) -> None:
         or (not admin and not _anchored(registry))
     ):
         raise RefusalError("Cannot verify private Git worktree mounts")
+    _require_retention(common, admin)

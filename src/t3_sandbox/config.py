@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import stat
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -25,6 +26,10 @@ REQUIRED = (
 
 class RefusalError(ValueError):
     """A devcontainer that the launcher cannot safely use."""
+
+
+class UnsupportedError(RefusalError):
+    """An explicitly unsupported configuration can select image mode."""
 
 
 class LaunchInterruptedError(RefusalError):
@@ -54,13 +59,25 @@ def project_key(project: Path, image: bool = False) -> str:
     return ("image-" if image else "") + sha256(bytes(project)).hexdigest()
 
 
+def config_file(project: Path) -> Path | None:
+    """Only missing files select image mode. Propagate discovery errors."""
+    for name in (".devcontainer/devcontainer.json", ".devcontainer.json"):
+        file = project / name
+        try:
+            mode = file.stat().st_mode
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(mode):
+            raise RefusalError("Expected a regular devcontainer file")
+        return file
+    return None
+
+
 def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
     """Use the CLI for JSONC and local substitution. Never echo its diagnostics."""
     project = project.resolve(strict=True)
-    file = project / ".devcontainer/devcontainer.json"
-    if not file.is_file():
-        file = project / ".devcontainer.json"
-    if not file.is_file():
+    file = config_file(project)
+    if file is None:
         raise RefusalError("Missing devcontainer.json")
     before = sha256(file.read_bytes()).digest()
     try:
@@ -98,7 +115,12 @@ def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
         raise RefusalError("Cannot read devcontainer configuration") from None
     config = cast(Config, config)
     config.pop("configFilePath", None)
-    plan = prepare(project, file, config)
+    try:
+        plan = prepare(project, file, config)
+    except LaunchInterruptedError:
+        raise
+    except RefusalError as error:
+        raise UnsupportedError(str(error)) from None
     if before != plan.source_hash:
         raise RefusalError("Devcontainer changed during CLI read")
     return plan

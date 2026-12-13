@@ -18,7 +18,10 @@ approving. A missing, unsupported or declined configuration selects the
 launcher image. Use `--image` to skip project configuration altogether.
 **No image digest has been released yet.** Until then, pass a trusted local
 build's full ID with `--local-image ID` for any image launch, including fallback.
-See “Launcher image” in `docs/index.md` for build instructions.
+In a trusted Git checkout, image mode requires
+`git config --local gc.pruneExpire never`. This retains objects needed by
+hidden worktrees and can increase disk usage. See “Launcher image” in
+`docs/index.md` for build instructions and garbage collection precautions.
 
 **The shell is outside the jail.** Anything you run there, including code an
 agent changed, has the container's rights. The installed `claude`, `codex`,

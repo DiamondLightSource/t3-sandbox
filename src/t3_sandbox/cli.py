@@ -12,8 +12,15 @@ from typing import TextIO
 
 from . import session, window
 from .approval import DeclinedError
-from .config import STATE, RefusalError, identity, project_key
-from .container import UnsupportedError, interrupts, provision
+from .config import (
+    STATE,
+    RefusalError,
+    UnsupportedError,
+    config_file,
+    identity,
+    project_key,
+)
+from .container import interrupts, provision
 from .engine import container_id, inspect, podman
 
 
@@ -88,9 +95,15 @@ def clean(project: Path, record: Path, threads: bool, image: bool = False) -> in
         key = project_key(project, image)
         podman("volume", "rm", f"t3-sandbox-{key}")
         if image:
-            # Non-Git folders have no registry. Never leave stale registrations
-            # to be picked up by a fresh T3 volume.
-            podman("volume", "rm", "--ignore", f"t3-sandbox-git-{key}")
+            # Exit 1 means the registry was absent (e.g. a non-Git folder).
+            registry = f"t3-sandbox-git-{key}"
+            podman(
+                "volume",
+                "rm",
+                registry,
+                optional=True,
+                action=f"T3 data deleted. Running podman volume rm {registry}",
+            )
     else:
         print("Removed the project container. Kept T3 threads and worktrees.")
     return 0
@@ -114,10 +127,7 @@ def launch(project: Path, args: argparse.Namespace) -> int:
         return _mode(project, args, state, browser, image)
     if image:
         reason = "requested with --image"
-    elif not any(
-        (project / name).is_file()
-        for name in (".devcontainer/devcontainer.json", ".devcontainer.json")
-    ):
+    elif config_file(project) is None:
         reason = "no project devcontainer"
     else:
         try:

@@ -16,7 +16,8 @@ uv run --project /path/to/t3-sandbox t3-sandbox --image --local-image "$image"
 
 Omit `--image` to try the project first. Answering no, a missing configuration
 or a pre-approval configuration refusal selects the image. Approval requires
-a terminal. Build, inspection and startup failures stop the launch.
+a terminal. A configuration read error or timeout stops the launch, as do
+build, inspection and startup failures. Use `--image` to skip discovery.
 The launcher generates a private configuration outside the checkout. Both
 the workspace and workdir use the canonical host path. Choose a folder
 outside system directories. The image entrypoint prepares logins and Python.
@@ -35,8 +36,26 @@ Python cache.
 ### Git in image mode
 
 Project devcontainers still take precedence, including in linked checkouts.
-Their workspace mappings and Git behaviour are unchanged. In image mode,
-the launcher hides host siblings under a private `.git/worktrees` volume
+Their workspace mappings and Git behaviour are unchanged.
+
+Before using image mode in a trusted Git checkout, opt in to retaining
+unreachable objects for the entire repository. The launcher checks this
+setting and never writes it. Non-Git folders need no Git configuration.
+
+```sh
+git config --local gc.pruneExpire never
+```
+
+The host and containers share Git objects but cannot see each other's
+private indexes or detached commits. Even automatic garbage collection
+could discard those objects. Retaining them uses more disk space. Keep
+the setting in effect across all worktrees, including while containers are
+stopped. **Do not run manual garbage collection, prune objects, override
+the expiry or undo the setting until all private work is backed up.**
+Commit important changes to uniquely named branches and back them up.
+Git cannot warn about a branch in use in a hidden checkout.
+
+In image mode the launcher hides host siblings under a private `.git/worktrees` volume
 so that `git worktree prune` on either side cannot remove unseen registrations.
 In a main checkout, approve creation of `.git/worktrees/.t3-sandbox/locked`
 once. This keeps host prune from removing an empty mount point. The marker
@@ -49,16 +68,15 @@ the common `.git` directory and binding back just this checkout's registration.
 Host Git commands can later run those hooks. Use a standalone clone if
 you cannot grant that access.
 
-Git cannot detect a branch checked out in a hidden worktree. Use unique
-branch names across the host and containers. Commit before pruning objects
-or running aggressive garbage collection. Do not move or replace checkouts
-or Git metadata while containers use them. If you initialise Git in a running
-non-Git folder, recreate the container before using worktrees.
+Do not move or replace checkouts or Git metadata while containers use
+them. If you initialise Git in a running non-Git folder, set the retention
+policy and recreate the container before using worktrees.
 
 On a disposable rootless Podman host run
 `T3_TEST_IMAGE_ID="$image" uv run --locked pytest tests/image_host.py` from
 the launcher checkout. The amd64 image job runs this after the smoke test.
-It checks pruning and staged edits under the T3 profile across recreation.
+It checks pruning, garbage collection, staged edits across recreation and
+confirmed deletion of the T3 and registration volumes.
 Check actual T3 thread reopening separately in the window.
 
 ## Shell attachment

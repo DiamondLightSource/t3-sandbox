@@ -42,10 +42,6 @@ command -v t3 && command -v claude-sandbox
 """
 
 
-class UnsupportedError(RefusalError):
-    """Only pre-approval configuration failures can select the image."""
-
-
 @dataclass(frozen=True)
 class Container:
     id: str
@@ -434,16 +430,5 @@ def provision(
                 cli = devcontainer(folder)
             else:
                 cli = devcontainer(folder)
-                try:
-                    plan = read_config(project, cli)
-                    fingerprint(plan)
-                except LaunchInterruptedError:
-                    raise
-                except (RefusalError, OSError) as error:
-                    reason = (
-                        str(error)
-                        if isinstance(error, RefusalError)
-                        else "Unreadable devcontainer files"
-                    )
-                    raise UnsupportedError(reason) from None
+                plan = read_config(project, cli)
             return _launch(plan, cli, folder, recreate, timeout)
