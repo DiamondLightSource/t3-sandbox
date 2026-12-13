@@ -95,7 +95,8 @@ def shell_command(
         "--docker-path",
         "podman",
         "--workspace-folder",
-        str(project),
+        str(folder if container.image else project),
+        *(["--config", str(override)] if container.image else []),
         "--container-id",
         container.id,
         "--override-config",
@@ -216,7 +217,11 @@ def attach(project: Path, container: Container, port: int, browser: bool) -> int
         command = shell_command(project, container, folder, token, port, browser)
         prepare(container, folder, token)
         try:
-            shell = subprocess.Popen(command, stderr=subprocess.DEVNULL)
+            shell = subprocess.Popen(
+                command,
+                cwd=folder if container.image else None,
+                stderr=subprocess.DEVNULL,
+            )
             status = watch(shell, container.id, token, port, browser)
             if status:
                 raise RefusalError(f"Devcontainer shell failed (exit {status})")

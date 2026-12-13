@@ -1,0 +1,156 @@
+"""Explicit rootless Podman check on a disposable host with a local #7 build."""
+
+import os
+import subprocess
+import sys
+from io import StringIO
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from t3_sandbox import cli, container, engine
+from t3_sandbox.config import project_key
+
+
+class Terminal(StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def jailed(cid: str, script: str) -> None:
+    # As in the image smoke test, replace the battery only in this disposable
+    # container to exercise the real jail with deterministic Git operations.
+    engine.podman(
+        "exec",
+        cid,
+        "sh",
+        "-ec",
+        f"""
+test "$(cat /proc/1/comm)" = tini
+cat > /usr/libexec/claude-sandbox/verify-sandbox-battery.sh <<'PROBE'
+set -eu
+test "$IS_SANDBOX_AGENT" = t3
+{script}
+PROBE
+claude-sandbox verify --agent t3
+""",
+        timeout=120,
+        action="Testing Git inside the T3 jail",
+    )
+
+
+def test_linked_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Keep Podman's image store, but give the launcher disposable logins/state.
+    monkeypatch.setattr(Path, "home", Mock(return_value=tmp_path / "home"))
+    pin = os.environ["T3_TEST_IMAGE_ID"]
+    main = tmp_path / "main"
+    subprocess.run(["git", "init", "-q", str(main)], check=True)
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", "-C", str(main), *args], text=True
+        ).strip()
+
+    git("config", "--local", "gc.pruneExpire", "never")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
+    git("commit", "-qm", "initial", "--allow-empty")
+    monkeypatch.setattr(sys, "stdin", Terminal("yes\n" * 4))
+    monkeypatch.setattr(sys, "stdout", Terminal())
+    running: dict[Path, str] = {}
+
+    def start(path: Path, recreate: bool = False) -> str:
+        instance = container.provision(
+            path, image=True, local_image=pin, recreate=recreate
+        )
+        running[path] = instance.id
+        assert instance.workspace == str(path)
+        return instance.id
+
+    tree = "/root/.t3/worktrees/test/reopen"
+    first = tmp_path / "one"
+    second = tmp_path / "two"
+    future = tmp_path / "future"
+
+    def create(path: Path) -> None:
+        (path / ".devcontainer.json").write_text(
+            '{"initializeCommand":"touch ran","postCreateCommand":"touch ran"}'
+        )
+        jailed(
+            start(path),
+            f"""
+git worktree prune
+echo {path.name} > staged
+git add staged
+git worktree add --detach {tree} HEAD
+cd {tree}
+git commit --allow-empty -qm private-{path.name}
+echo private-{path.name} > pending
+git add pending
+for oid in $(git rev-parse HEAD :pending); do
+    objects=$(git rev-parse --git-common-dir)/objects
+    object=$objects/$(echo "$oid" | cut -c1-2)/$(echo "$oid" | cut -c3-)
+    test -f "$object"
+    touch -d '60 days ago' "$object"
+done
+echo edited >> pending
+echo {path.name} > /root/.t3/thread-check
+""",
+        )
+        assert not (path / "ran").exists()
+
+    def check(path: Path) -> None:
+        jailed(
+            running[path],
+            f"""
+git worktree prune
+test "$(git show :staged)" = {path.name}
+test "$(cat /root/.t3/thread-check)" = {path.name}
+cd {tree}
+test "$(git log -1 --format=%s)" = private-{path.name}
+test "$(git show :pending)" = private-{path.name}
+test "$(tail -1 pending)" = edited
+test "$(git status --porcelain)" = 'AM pending'
+test "$(cat "$(git rev-parse --absolute-git-dir)/gitdir")" = "$PWD/.git"
+""",
+        )
+
+    try:
+        create(main)
+        git("worktree", "prune")
+        git("gc")
+        for path in (first, second):
+            git("worktree", "add", "-q", str(path))
+            create(path)
+        # A new host checkout must be safe even while all three containers run.
+        git("worktree", "add", "-q", str(future))
+        (future / "staged").write_text("future")
+        git("-C", str(future), "add", "staged")
+        staged = git("-C", str(future), "rev-parse", ":staged")
+        os.utime(main / ".git/objects" / staged[:2] / staged[2:], (1, 1))
+        jailed(
+            running[main], 'test "$(git config --get gc.pruneExpire)" = never && git gc'
+        )
+        for path in running:
+            check(path)
+        git("worktree", "prune")
+        assert "/root/.t3/" not in git("worktree", "list", "--porcelain")
+        for path in (first, main):
+            start(path, recreate=True)
+        for path in running:
+            check(path)
+        for path in (main, first, second, future):
+            assert git("-C", str(path), "show", ":staged") == path.name
+            assert git("-C", str(path), "rev-parse", "HEAD") == git("rev-parse", "HEAD")
+    finally:
+        for path in running:
+            key = project_key(path, True)
+            record = (
+                Path.home() / ".local/state/t3-sandbox/approvals" / f"{key}.container"
+            )
+            monkeypatch.setattr(sys, "stdin", Terminal("delete"))
+            assert cli.clean(path, record, threads=True, image=True) == 0
+            for name in (f"t3-sandbox-{key}", f"t3-sandbox-git-{key}"):
+                assert engine.podman("volume", "exists", name, optional=True) is None
+            engine.podman("volume", "rm", f"t3-sandbox-cache-{key}")

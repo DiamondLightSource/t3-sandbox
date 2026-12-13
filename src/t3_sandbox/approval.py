@@ -12,9 +12,15 @@ from typing import Any, TextIO, cast
 from .config import Config, Plan, RefusalError, project_key
 
 
+class DeclinedError(RefusalError):
+    """User opted out of this project configuration."""
+
+
 def fingerprint(plan: Plan) -> str:
     config = plan.override
     digest = hashlib.sha256(json.dumps(config, sort_keys=True).encode())
+    if plan.image:
+        return digest.hexdigest()
     files = {plan.file}
     folder = plan.project / ".devcontainer"
     if folder.exists():
@@ -121,6 +127,8 @@ def approve(
         for m in plan.mounts
     ):
         raise RefusalError("Approval directory must be outside the project and binds")
+    if plan.image:
+        return
     record = state / project_key(plan.project)
     if record.is_symlink():
         raise RefusalError("Invalid approval record")
@@ -133,7 +141,7 @@ def approve(
         if previous == digest and not building:
             return
         if previous == "declined " + digest:
-            raise RefusalError(f"Previously declined. Remove {record} to ask again")
+            raise DeclinedError(f"Previously declined. Remove {record} to ask again")
     terminal = terminal or sys.stdin
     if terminal is None or not terminal.isatty():
         raise RefusalError("Approval requires a terminal")
@@ -164,7 +172,10 @@ def approve(
         )
     print("Podman", *plan.override["runArgs"], file=output)
     print("Use this devcontainer? [y/N] ", end="", flush=True, file=output)
-    answer = terminal.readline().strip().lower()
+    response = terminal.readline()
+    if not response:
+        raise RefusalError("Approval cancelled")
+    answer = response.strip().lower()
     if fingerprint(plan) != digest:
         raise RefusalError("Devcontainer changed during approval")
     accepted = answer in ("y", "yes")
@@ -175,4 +186,6 @@ def approve(
             temp.write(digest if accepted else "declined " + digest)
         Path(temp.name).replace(record)
     if not accepted:
+        if answer in ("", "n", "no"):
+            raise DeclinedError("Devcontainer declined")
         raise RefusalError("Devcontainer declined")

@@ -1,10 +1,10 @@
 # t3-sandbox
 
 An unofficial beta for running [T3 Code](https://github.com/pingdotgg/t3code)
-in a project's devcontainer. It is independent of T3 Code's authors.
+in a project's devcontainer or a dedicated image. It is independent of T3 Code's authors.
 
-Use Linux with uv, rootless Podman and a project with a root Debian or Ubuntu
-devcontainer. For the window you also need a local display and Chrome, Chromium
+Use Linux with uv and rootless Podman. Project devcontainers must run as
+root on Debian or Ubuntu. For the window you also need a local display and Chrome, Chromium
 or Edge. Set `T3_SANDBOX_BROWSER` to choose the executable.
 
 From the **project directory**, run:
@@ -14,7 +14,14 @@ uv run --project /path/to/t3-sandbox t3-sandbox
 ```
 
 Review the devcontainer, especially host commands, mounts and builds, before
-approving. Declining stops the launch. There is no default image yet.
+approving. A missing, unsupported or declined configuration selects the
+launcher image. Use `--image` to skip project configuration altogether.
+**No image digest has been released yet.** Until then, pass a trusted local
+build's full ID with `--local-image ID` for any image launch, including fallback.
+In a trusted Git checkout, image mode requires
+`git config --local gc.pruneExpire never`. This retains objects needed by
+hidden worktrees and can increase disk usage. See “Launcher image” in
+`docs/index.md` for build instructions and garbage collection precautions.
 
 **The shell is outside the jail.** Anything you run there, including code an
 agent changed, has the container's rights. The installed `claude`, `codex`,
@@ -34,12 +41,19 @@ Use these options with the same host command in the same project directory.
 
 | Option or command | Effect |
 | --- | --- |
+| `--image` | Select image mode for a shell, `window` or `clean` |
 | `--no-browser` | Skip display checks and automatic windows |
 | `window` | Open the running project's confined window from the host |
 | `--port 3773` | Set the project port. Otherwise reuse the saved port or choose a free one |
 | `--recreate` | Replace the container, keeping threads and worktrees |
 | `clean` | Remove the container, keeping threads and worktrees |
 | `clean --threads` | Also delete the T3 volume, including uncommitted worktrees, after confirmation. After plain `clean`, launch again first |
+
+Image and project containers have separate threads, worktrees and saved ports.
+Image recreation requires `--image --recreate`. Use unique Git branches across
+checkouts because image containers cannot see other worktree registrations.
+Use `window --image` and `clean --image` after an image fallback. Without
+`--image`, these commands always target project mode.
 
 Close all project shells before recreating or cleaning. Both operations lose
 manual installs. The window checks that the project container owns the port.

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import cast
 
 from .config import Config, Plan, RefusalError, check_socket
+from .worktrees import check_registry
 
 
 def _check_users(plan: Plan, config: Config) -> None:
@@ -42,6 +43,18 @@ def check_inspection(plan: Plan, data: list[Config]) -> None:
         if len(data) != 1:
             raise RefusalError("Expected one inspected container")
         container = data[0]
+        if plan.image:
+            config = container["Config"]
+            if container["Image"] not in (
+                plan.override["image"],
+                "sha256:" + plan.override["image"],
+            ) or config["WorkingDir"] != str(plan.project):
+                raise RefusalError("Unexpected launcher image or workdir")
+            grant = "CLAUDE_SANDBOX_ALLOW_WRITE"
+            expected_grant = plan.override.get("containerEnv", {}).get(grant)
+            grants = [e for e in config["Env"] if e.startswith(grant + "=")]
+            if grants != ([f"{grant}={expected_grant}"] if expected_grant else []):
+                raise RefusalError("Unexpected jail write access to Git metadata")
         host: Config = container["HostConfig"]
         _check_users(plan, container["Config"])
         if host["Privileged"] is not False or host["CapAdd"]:
@@ -97,5 +110,7 @@ def check_inspection(plan: Plan, data: list[Config]) -> None:
                 raise RefusalError("Unapproved named volume")
         if expected:
             raise RefusalError("Missing approved mounts")
+        if plan.image:
+            check_registry(plan, host.get("Binds") or [])
     except (KeyError, TypeError, OSError):
         raise RefusalError("Invalid inspection or unexpected mount") from None

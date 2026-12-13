@@ -17,8 +17,17 @@ from tempfile import TemporaryDirectory, TemporaryFile
 from types import FrameType
 
 from .approval import approve, fingerprint
-from .config import LOGIN, Config, Plan, RefusalError, project_key, read_config
-from .engine import LABEL, adapter, container_id, inspect, podman
+from .config import (
+    LOGIN,
+    Config,
+    LaunchInterruptedError,
+    Plan,
+    RefusalError,
+    project_key,
+    read_config,
+)
+from .engine import LABEL, adapter, container_id, inspect, podman, wait_ready
+from .image import image_plan
 from .inspection import check_inspection
 from .tools import devcontainer
 
@@ -41,6 +50,7 @@ class Container:
     attach: list[object] = field(
         default_factory=list[object], repr=False, compare=False
     )
+    image: bool = False
 
 
 def _reuse_key(plan: Plan) -> str:
@@ -48,7 +58,9 @@ def _reuse_key(plan: Plan) -> str:
     config = plan.override.copy()
     config.pop("remoteEnv", None)  # Applied by the CLI for each session.
     digest = hashlib.sha256(
-        json.dumps([str(plan.file), config], sort_keys=True).encode()
+        json.dumps(
+            [None if plan.image else str(plan.file), config], sort_keys=True
+        ).encode()
     )
     if name := config.get("build", {}).get("dockerfile") or config.get("dockerFile"):
         with (plan.file.parent / name).open("rb") as stream:
@@ -65,7 +77,9 @@ def interrupts(action: str) -> Generator[None, None, None]:
         nonlocal interrupted
         if not interrupted:
             interrupted = True
-            raise RefusalError(f"{action} interrupted by {signal.Signals(signum).name}")
+            raise LaunchInterruptedError(
+                f"{action} interrupted by {signal.Signals(signum).name}"
+            )
 
     signals = (signal.SIGHUP, signal.SIGTERM)
     previous = {sig: signal.getsignal(sig) for sig in signals}
@@ -190,6 +204,7 @@ def _cli_session(
         proc = subprocess.Popen(
             ["/bin/sh", "-c", 'export T3_SANDBOX_UP_PID=$$; exec "$@"', "up", *args],
             stdin=subprocess.DEVNULL,
+            cwd=folder if (folder / "image").exists() else None,
             stdout=out,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
@@ -233,20 +248,22 @@ def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
         "--docker-path",
         adapter(folder, plan),
         "--workspace-folder",
-        str(plan.project),
+        str(folder if plan.image else plan.project),
         "--config",
         str(plan.file),
         "--override-config",
         str(override),
         "--id-label",
-        f"{LABEL}={plan.project}",
+        f"{LABEL}={plan.identity}",
         "--skip-post-attach",
         "--include-merged-configuration",
         "--buildkit",
         "never",
         "--update-remote-user-uid-default",
         "never",
-        "--frozen-lockfile" if lockfile.exists() else "--no-lockfile",
+        "--frozen-lockfile"
+        if not plan.image and lockfile.exists()
+        else "--no-lockfile",
     ]
     # Approved helpers may retain stdout. Read the result without waiting for EOF.
     with (
@@ -278,6 +295,7 @@ def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
                 result["remoteUser"] not in ("root", "0")
                 or not isinstance(workspace, str)
                 or not workspace.startswith("/")
+                or (plan.image and workspace != str(plan.project))
                 or cid != (folder / "checked").read_text()
             ):
                 raise RefusalError("Unexpected devcontainer result")
@@ -286,6 +304,7 @@ def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
                 workspace,
                 plan.override,
                 result.get("mergedConfiguration", {}).get("postAttachCommands", []),
+                plan.image,
             )
         except (KeyError, TypeError, IndexError, json.JSONDecodeError, OSError):
             raise RefusalError("Invalid devcontainer startup result") from None
@@ -297,7 +316,9 @@ def _launch(
 ) -> Container:
     project = plan.project
     digest = fingerprint(plan)
-    existing = podman("ps", "-aq", "--no-trunc", "--filter", f"label={LABEL}={project}")
+    existing = podman(
+        "ps", "-aq", "--no-trunc", "--filter", f"label={LABEL}={plan.identity}"
+    )
     cid = container_id(existing) if existing else None
     building = (not cid or recreate) and any(
         plan.override.get(k) for k in ("dockerFile", "build", "features")
@@ -309,6 +330,8 @@ def _launch(
             file=sys.stderr,
         )
     approve(plan, building=building)
+    if not plan.image:
+        print("Using the project devcontainer (approved).", flush=True)
     if building:
         (folder / "build-approved").touch()
     reuse_key = _reuse_key(plan)
@@ -316,10 +339,10 @@ def _launch(
         raise RefusalError("Devcontainer changed during launch")
     login = next(m["source"] for m in plan.mounts if m["target"] == LOGIN)
     Path(login).mkdir(mode=0o700, parents=True, exist_ok=True)
-    record = folder.parent / (project_key(project) + ".container")
+    record = folder.parent / (project_key(project, plan.image) + ".container")
     stopped = False
     if cid:
-        data = inspect(cid, project)
+        data = inspect(cid, plan.identity)
         if not record.is_file() or record.read_text().splitlines()[:1] != [cid]:
             raise RefusalError(
                 f"Unrecognised container {cid}. Check its labels and mounts with "
@@ -339,8 +362,19 @@ def _launch(
         raise RefusalError("Devcontainer changed before startup. Review it again")
     try:
         container = _up(cli, plan, folder, timeout)
-        check_inspection(plan, [inspect(container.id, project)])
-        _install(container.id)
+        check_inspection(plan, [inspect(container.id, plan.identity)])
+        if plan.image:
+            wait_ready(container.id)
+            podman(
+                "exec",
+                container.id,
+                "sh",
+                "-ec",
+                READY,
+                action="Checking pinned image tools",
+            )
+        else:
+            _install(container.id)
         _identity(container.id, project)
         (folder / "record").write_text(f"{container.id}\n{reuse_key}")
         (folder / "record").replace(record)
@@ -350,7 +384,7 @@ def _launch(
             created = folder / "created"
             if created.exists():
                 new = container_id(created.read_text().strip())
-                inspect(new, project)
+                inspect(new, plan.identity)
                 podman("rm", "-f", "-t", "5", new)
             elif cid and stopped:
                 podman("stop", "-t", "5", cid)
@@ -364,7 +398,12 @@ def _launch(
 
 
 def provision(
-    project: Path, *, recreate: bool = False, timeout: float = 1200
+    project: Path,
+    *,
+    recreate: bool = False,
+    timeout: float = 1200,
+    image: bool = False,
+    local_image: str | None = None,
 ) -> Container:
     """Run the approved lifecycle and return the ready container and workspace."""
     project = project.resolve(strict=True)
@@ -379,12 +418,17 @@ def provision(
     if state.is_relative_to(project):
         raise RefusalError("Approval directory must be outside the project")
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (state / (project_key(project) + ".lock")).open("a") as lock:
+    with (state / (project_key(project, image) + ".lock")).open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RefusalError("Project is already being provisioned") from None
         with TemporaryDirectory(dir=state) as directory:
             folder = Path(directory)
-            cli = devcontainer(folder)
-            return _launch(read_config(project, cli), cli, folder, recreate, timeout)
+            if image:
+                plan = image_plan(project, folder, local_image)
+                cli = devcontainer(folder)
+            else:
+                cli = devcontainer(folder)
+                plan = read_config(project, cli)
+            return _launch(plan, cli, folder, recreate, timeout)

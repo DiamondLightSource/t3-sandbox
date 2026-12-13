@@ -11,7 +11,15 @@ from pathlib import Path
 from typing import TextIO
 
 from . import session, window
-from .config import STATE, RefusalError, project_key
+from .approval import DeclinedError
+from .config import (
+    STATE,
+    RefusalError,
+    UnsupportedError,
+    config_file,
+    identity,
+    project_key,
+)
 from .container import interrupts, provision
 from .engine import container_id, inspect, podman
 
@@ -58,23 +66,23 @@ def exclusive(file: TextIO) -> bool:
         return False
 
 
-def existing(project: Path, record: Path) -> str:
+def existing(project: Path, record: Path, image: bool = False) -> str:
     if not record.is_file():
         raise RefusalError("No recorded project container")
     cid = container_id(record.read_text().partition("\n")[0])
-    data = inspect(cid, project)
+    data = inspect(cid, identity(project, image))
     if not any(
         m.get("Destination") == STATE
         and m.get("Type") == "volume"
-        and m.get("Name") == f"t3-sandbox-{project_key(project)}"
+        and m.get("Name") == f"t3-sandbox-{project_key(project, image)}"
         for m in data.get("Mounts", [])
     ):
         raise RefusalError("Unexpected project volume")
     return cid
 
 
-def clean(project: Path, record: Path, threads: bool) -> int:
-    cid = existing(project, record)
+def clean(project: Path, record: Path, threads: bool, image: bool = False) -> int:
+    cid = existing(project, record, image)
     if threads and (
         not sys.stdin.isatty()
         or input("Delete T3 threads, worktrees and uncommitted work? Type delete: ")
@@ -84,7 +92,18 @@ def clean(project: Path, record: Path, threads: bool) -> int:
     podman("rm", "-f", "-t", "5", cid)
     record.unlink()
     if threads:
-        podman("volume", "rm", f"t3-sandbox-{project_key(project)}")
+        key = project_key(project, image)
+        podman("volume", "rm", f"t3-sandbox-{key}")
+        if image:
+            # Exit 1 means the registry was absent (e.g. a non-Git folder).
+            registry = f"t3-sandbox-git-{key}"
+            podman(
+                "volume",
+                "rm",
+                registry,
+                optional=True,
+                action=f"T3 data deleted. Running podman volume rm {registry}",
+            )
     else:
         print("Removed the project container. Kept T3 threads and worktrees.")
     return 0
@@ -103,7 +122,31 @@ def launch(project: Path, args: argparse.Namespace) -> int:
     if state.is_relative_to(project):
         raise RefusalError("Launcher state must be outside the project")
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
-    base = state / project_key(project)
+    image = getattr(args, "image", False)
+    if args.action != "shell":
+        return _mode(project, args, state, browser, image)
+    if image:
+        reason = "requested with --image"
+    elif config_file(project) is None:
+        reason = "no project devcontainer"
+    else:
+        try:
+            return _mode(project, args, state, browser, False)
+        except (DeclinedError, UnsupportedError) as error:
+            reason = str(error)
+    if args.recreate and not image:
+        raise RefusalError(
+            f"{reason}. To replace the image container, use --image --recreate "
+            "with --local-image ID."
+        )
+    print(f"Using the launcher image ({reason}).", flush=True)
+    return _mode(project, args, state, browser, True)
+
+
+def _mode(
+    project: Path, args: argparse.Namespace, state: Path, browser: bool, image: bool
+) -> int:
+    base = state / project_key(project, image)
     record = base.with_suffix(".container")
     ports = base.with_suffix(".port")
     # Serialize selection until provision returns. Keep a shared lease for the
@@ -119,12 +162,12 @@ def launch(project: Path, args: argparse.Namespace) -> int:
                 with base.with_suffix(".lock").open("a") as lock:
                     if not exclusive(lock):
                         raise RefusalError("Project is being provisioned")
-                    return clean(project, record, args.threads)
+                    return clean(project, record, args.threads, image)
             saved = int(ports.read_text()) if ports.exists() else None
             if saved is not None and not 1 <= saved <= 65535:
                 raise RefusalError("Invalid saved port")
             if args.action == "window":
-                cid = existing(project, record)
+                cid = existing(project, record, image)
                 if not saved or not session.ready(cid, saved):
                     raise RefusalError("Start t3 in the project's shell first")
                 gate.close()
@@ -137,8 +180,12 @@ def launch(project: Path, args: argparse.Namespace) -> int:
                 print(
                     f"Port changed from {saved} to {port}. You may need to pair again."
                 )
-            print("Using the project's devcontainer.", flush=True)
-            container = provision(project, recreate=args.recreate)
+            container = provision(
+                project,
+                recreate=args.recreate,
+                image=image,
+                local_image=args.local_image,
+            )
             ports.write_text(str(port))
             fcntl.flock(lease, fcntl.LOCK_SH)
         return session.attach(project, container, port, browser)
@@ -163,10 +210,22 @@ def main() -> int:
         action="store_true",
         help="also delete threads and worktrees with clean",
     )
+    parser.add_argument(
+        "--image",
+        action="store_true",
+        help="use the launcher image and its separate state",
+    )
+    parser.add_argument(
+        "--local-image",
+        metavar="ID",
+        help="trusted local runtime image ID for image mode",
+    )
     args = parser.parse_args()
     if args.port is not None and not 1 <= args.port <= 65535:
         parser.error("--port must be 1-65535")
-    if args.action != "shell" and (args.recreate or args.no_browser or args.port):
+    if args.action != "shell" and (
+        args.recreate or args.no_browser or args.port or args.local_image
+    ):
         parser.error("shell options require a shell launch")
     if args.threads and args.action != "clean":
         parser.error("--threads requires clean")

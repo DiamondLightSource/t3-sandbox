@@ -1,0 +1,195 @@
+"""Keep Git worktree registrations local to each image container."""
+
+import os
+import subprocess
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+from .config import Plan, RefusalError, mount_fields, project_key
+
+
+def _git(directory: Path, *args: str) -> bytes:
+    # Ignore inherited GIT_DIR, Git config overrides and the caller's cwd.
+    return subprocess.run(
+        ["git", "--git-dir", str(directory), *args],
+        cwd="/",
+        env={
+            "PATH": os.defpath,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+        },
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=True,
+        timeout=10,
+    ).stdout
+
+
+def _require_retention(common: Path, admin: Path | None) -> None:
+    # An include or per-worktree setting alone cannot protect invisible peers.
+    config = common / "config"
+    key = "gc.pruneExpire"
+    try:
+        if (
+            not config.is_symlink()
+            and config.is_file()
+            and _git(common, "config", "--local", "--no-includes", "--get-all", key)
+            == b"never\n"
+            and all(
+                _git(directory, "config", "--includes", "--get", key) == b"never\n"
+                for directory in {common, admin or common}
+            )
+        ):
+            return
+    except (OSError, subprocess.SubprocessError):
+        pass
+    raise RefusalError(
+        "Private worktrees need Git to retain unreachable objects. In a trusted "
+        "checkout run 'git config --local gc.pruneExpire never' and remove "
+        "conflicting overrides. This can increase disk usage."
+    )
+
+
+def linked_admin(project: Path) -> Path | None:
+    """Accept only Git's standard absolute linked-checkout layout, both ways."""
+    dot = project / ".git"
+    error = RefusalError(
+        "Cannot verify linked Git checkout. Use a standalone clone or repair "
+        "its absolute worktree registration on the host."
+    )
+    if dot.is_symlink() or (dot / "commondir").exists():
+        raise error
+    if not dot.exists() or dot.is_dir():
+        return None
+    try:
+        if not dot.is_file():
+            raise error
+        entry = dot.read_text().removesuffix("\n")
+        admin = Path(entry.removeprefix("gitdir: "))
+        common = admin.parent.parent
+        if (
+            entry != f"gitdir: {admin}"
+            or not admin.is_absolute()
+            or admin.parent.name != "worktrees"
+            or common.name != ".git"
+            or admin.resolve(strict=True) != admin
+            or common.is_relative_to(project)
+            or project.is_relative_to(common)
+            or common.stat().st_uid != os.getuid()
+            or not (admin / "HEAD").is_file()
+            or (admin / "HEAD").is_symlink()
+            or (common / "commondir").exists()
+        ):
+            raise error
+        for name, expected in (("commondir", "../.."), ("gitdir", str(dot))):
+            file = admin / name
+            if (
+                file.is_symlink()
+                or not file.is_file()
+                or file.read_text().removesuffix("\n") != expected
+            ):
+                raise error
+        listing = _git(common, "worktree", "list", "--porcelain", "-z")
+        if b"worktree " + bytes(project) not in listing.split(b"\0"):
+            raise error
+    except (OSError, UnicodeError, subprocess.SubprocessError, RuntimeError):
+        raise error from None
+    return admin
+
+
+def _anchored(registry: Path) -> bool:
+    anchor = registry / ".t3-sandbox"
+    lock = anchor / "locked"
+    return (
+        lock.is_file()
+        and lock.resolve() == lock
+        and not (anchor / "gitdir").exists()
+        and not (anchor / "HEAD").exists()
+    )
+
+
+def _anchor(registry: Path) -> None:
+    # Host prune removes an empty worktrees directory, which can detach a
+    # nested mount in another namespace. Git leaves locked directories alone.
+    # No HEAD or gitdir: this isn't listed as a checkout.
+    anchor = registry / ".t3-sandbox"
+    if _anchored(registry):
+        return
+    if anchor.is_symlink() or anchor.exists():
+        raise RefusalError("Unexpected Git worktrees lock directory")
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise RefusalError("Protecting the Git worktrees directory requires a terminal")
+    print("Host Git prune can remove the mount point for private T3 registrations.")
+    if input(
+        "Create .git/worktrees/.t3-sandbox/locked to keep it? [y/N] "
+    ).strip().lower() not in ("y", "yes"):
+        raise RefusalError("Git worktrees lock declined")
+    # Never follow project-provided symlinks or modify an existing registration.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(registry.parent, flags)
+    try:
+        for part in ("worktrees", ".t3-sandbox"):
+            try:
+                os.mkdir(part, 0o700, dir_fd=fd)
+            except FileExistsError:
+                if part != "worktrees":
+                    raise RefusalError(
+                        "Git worktrees lock changed during approval"
+                    ) from None
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        os.close(
+            os.open("locked", os.O_WRONLY | os.O_EXCL | os.O_CREAT, 0o600, dir_fd=fd)
+        )
+    finally:
+        os.close(fd)
+
+
+def private_registry(plan: Plan, admin: Path | None) -> Plan:
+    """Only these generated mounts may nest beneath approved workspace binds."""
+    common = admin.parent.parent if admin else plan.project / ".git"
+    if not common.is_dir():
+        return plan
+    registry = common / "worktrees"
+    if registry.is_symlink() or ":" in str(registry):
+        raise RefusalError("Unsafe Git worktrees mount point")
+    _require_retention(common, admin)
+    name = "t3-sandbox-git-" + project_key(plan.project, True)
+    volume = mount_fields({"type": "volume", "source": name, "target": str(registry)})
+    extra = [volume]
+    if admin:
+        own = mount_fields({"type": "bind", "source": str(admin), "target": str(admin)})
+        plan.override["mounts"].append(own)
+        extra.append(own)
+    else:
+        _anchor(registry)
+    # The CLI mount schema cannot express nocopy. Never initialise this
+    # volume with host siblings or their staged indexes.
+    plan.override["runArgs"].append(f"--volume={name}:{registry}:nocopy")
+    return replace(plan, mounts=(*plan.mounts, *extra))
+
+
+def check_registry(plan: Plan, binds: list[str]) -> None:
+    admin = linked_admin(plan.project)
+    common = admin.parent.parent if admin else plan.project / ".git"
+    registry = common / "worktrees"
+    name = "t3-sandbox-git-" + project_key(plan.project, True)
+    targets = {m["target"]: m["source"] for m in plan.mounts}
+    if not common.is_dir() and name not in targets.values():
+        return
+    prefix = f"{name}:{registry}:"
+    if (
+        not registry.is_dir()
+        or registry.resolve() != registry
+        or targets.get(str(registry)) != name
+        or not any(
+            b.startswith(prefix) and "nocopy" in b[len(prefix) :].split(",")
+            for b in binds
+        )
+        or (admin and targets.get(str(admin)) != str(admin))
+        or (not admin and not _anchored(registry))
+    ):
+        raise RefusalError("Cannot verify private Git worktree mounts")
+    _require_retention(common, admin)
