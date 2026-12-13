@@ -32,6 +32,7 @@ jobs:
 
       - name: Check rootless Podman and Chrome
         run: |
+          if ! command -v zsh; then sudo apt-get update && sudo apt-get install -y zsh; fi
           command -v podman || sudo apt-get install -y podman
           test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
           google-chrome --version
@@ -43,7 +44,7 @@ jobs:
           uv run --locked tox -e tests -- -rs --junitxml=results.xml
           grep -q 'skipped="0"' results.xml
 
-      - name: Exercise the pinned installer and project lifecycle with rootless Podman
+      - name: Exercise provisioning, shell attachment and jailed T3 with rootless Podman
         if: inputs.python-version == '3.11'
         run: uv run --locked tox -e tests -- --cov-append tests/provision_host.py
 

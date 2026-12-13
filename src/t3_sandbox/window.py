@@ -505,9 +505,13 @@ def held_by(container: Sequence[str], server: str | None) -> bool:
     command = [engine, "exec", name, "/bin/sh", "-c", script, "_", str(server)]
     try:
         done = subprocess.run(
-            command, stdin=subprocess.DEVNULL, capture_output=True, check=False
+            command,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+            timeout=10,
         )
-    except OSError:  # no such engine
+    except (OSError, subprocess.TimeoutExpired):  # no responsive engine
         return False
     return server is not None and done.returncode == 0
 
@@ -522,8 +526,7 @@ def answering(port: int) -> bool:
     """Whether a web server replies. Listening is not enough: the jail's relay
     takes the port before the server behind it is up, and then hangs up."""
     try:
-        with to_port(port)() as s:
-            s.settimeout(5)
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
             s.sendall(b"GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
             return bool(s.recv(1))
     except OSError:

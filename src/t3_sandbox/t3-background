@@ -1,0 +1,236 @@
+#!/bin/bash
+# Called by a shell function. A second executable named t3 would shadow the jail.
+run=/run/user/t3-sandbox
+real=/usr/local/bin/t3
+export CLAUDE_SANDBOX_T3_AGENTS="codex pi"
+[[ ${IS_SANDBOX:-} != 1 ]] || exec "$real" "$@"
+
+lock() {
+    exec 9>"$run/lock" && flock -w 15 9 || exit 1
+}
+unlock() { exec 9>&-; }
+
+# A container restart can reuse PIDs. Match an entire argv entry as well.
+matches() {
+    [[ $1 =~ ^[1-9][0-9]*$ && $1 != 1 ]] &&
+        grep -Fzxq -- "$2" "/proc/$1/cmdline" 2>/dev/null
+}
+running() {
+    [[ -f $run/server ]] && read -r group port < "$run/server" &&
+        matches "$group" t3-sandbox-server
+}
+stop() {
+    running || return 1
+    kill -TERM -- "-$group" 2>/dev/null
+    for _ in {1..50}; do
+        kill -0 -- "-$group" 2>/dev/null || break
+        sleep .1
+    done
+    kill -KILL -- "-$group" 2>/dev/null
+    rm -f "$run/server"
+}
+
+start() {
+    local id=$T3_SANDBOX_SESSION log=$run/t3.log
+    lock
+    [[ $id =~ ^[a-f0-9]{32}$ && -f $run/$id/pid ]] ||
+        { echo "Open a t3-sandbox shell first." >&2; return 1; }
+    if running; then
+        if [[ $port != "$T3_SANDBOX_PORT" ]]; then
+            echo "T3 Code is still on port $port. Run t3 stop, then t3." >&2
+            return 1
+        fi
+    else
+        port=$T3_SANDBOX_PORT
+        if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+            echo "Port $port is busy. Relaunch with another --port." >&2
+            return 1
+        fi
+        rm -f "$log" || return 1
+        (umask 077; : > "$log") || return 1
+        # Keep stdin open independently of any one terminal. When the jailed
+        # command exits, terminate the rest of its private process group.
+        setsid bash -c '"$1" --port "$2" < <(tail -f /dev/null); kill -- -$$' \
+            t3-sandbox-server "$real" "$port" 9>&- </dev/null >"$log" 2>&1 &
+        group=$!
+        echo "$group $port" > "$run/server"
+        # Wait for setsid to exec bash before allowing another start or stop.
+        for _ in {1..50}; do
+            running && break
+            sleep .05
+        done
+    fi
+    local started=$group
+    unlock
+    echo "T3 Code on port $port. Private log at $log"
+    for _ in {1..120}; do
+        running && [[ $group == "$started" ]] || break
+        if grep -q 'server is ready' "$log"; then
+            if [[ -t 1 ]]; then
+                sed -nE 's/^Token: *([[:alnum:]_-]+)[[:space:]]*$/Pairing code: \1/p' "$log"
+            fi
+            if [[ $T3_SANDBOX_BROWSER == 0 ]]; then
+                echo "Use t3-sandbox window on the host to open the window."
+            else
+                : > "$run/$id/window"
+                echo "Run t3 again to reopen the window."
+            fi
+            echo "Run t3 stop to stop T3 Code."
+            return
+        fi
+        sleep .5
+    done
+    lock
+    if running && [[ $group == "$started" ]]; then stop; fi
+    echo "T3 Code did not become ready. Check $log privately." >&2
+    return 1
+}
+
+peers() {
+    local file dir pid
+    for file in "$run"/*/pid; do
+        dir=${file%/pid}
+        [[ -f $file && $dir != "$run/$1" ]] || continue
+        read -r pid < "$file"
+        matches "$pid" "${dir##*/}" && return 0
+    done
+    return 1
+}
+
+# Under the lock, only the last shell can end the shared server.
+finish() {
+    local id=$1 pid
+    lock
+    if [[ -f $run/$id/pid ]]; then
+        read -r pid < "$run/$id/pid"
+        if [[ $pid != $$ ]] && matches "$pid" "$id"; then
+            kill -HUP "$pid" 2>/dev/null
+        fi
+    fi
+    if [[ -f $run/$id/hook ]]; then
+        read -r pid < "$run/$id/hook"
+        if matches "$pid" "$run/$id/attach"; then
+            kill -TERM -- "-$pid" 2>/dev/null
+        fi
+    fi
+    rm -rf -- "$run/$id"
+    peers "$id" && return
+    stop || :
+}
+
+confirm_stop() {
+    local answer
+    # Ctrl-C must leave read, which Bash can otherwise resume after a trap.
+    trap 'return 1' INT
+    if read -r -p "Stop T3 Code and leave? [Y/n] " answer; then
+        [[ $answer != [nN]* ]]
+    else
+        # Ctrl-D cancels on a live terminal. Never retry a disconnected input.
+        [[ ! -t 0 ]]
+    fi
+}
+
+session() {
+    local id=$1 sh=$3
+    lock
+    [[ -d $run/$id ]] || exit 1
+    echo "$$" > "$run/$id/pid"
+    unlock
+    export T3_SANDBOX_SESSION=$id T3_SANDBOX_PORT=$2 T3_SANDBOX_BROWSER=$4
+    command -v "$sh" >/dev/null || sh=bash
+    export SHELL=$(command -v "$sh")
+    # Define t3 after the user's startup file, without changing it or PATH's
+    # t3 executable. Zsh can also use the temporary startup directory.
+    cat > "$run/$id/agents" <<'RC'
+unalias claude codex pi t3 2>/dev/null || :
+function claude { /usr/local/bin/claude "$@"; }
+function codex { /usr/local/bin/codex "$@"; }
+function pi { /usr/local/bin/pi "$@"; }
+function t3 { /run/user/t3-sandbox/t3-background "$@"; }
+RC
+    case "$sh" in
+        zsh)
+            cat > "$run/$id/.zshenv" <<'RC'
+if [[ -v T3_ORIGINAL_ZDOTDIR ]]; then
+    export ZDOTDIR=$T3_ORIGINAL_ZDOTDIR
+else
+    unset ZDOTDIR
+fi
+unset T3_ORIGINAL_ZDOTDIR
+[[ ! -r ${ZDOTDIR-$HOME}/.zshenv ]] || source "${ZDOTDIR-$HOME}/.zshenv"
+# The original .zshenv may have selected a different startup directory.
+[[ ! -v ZDOTDIR ]] || T3_ORIGINAL_ZDOTDIR=$ZDOTDIR
+ZDOTDIR=/run/user/t3-sandbox/$T3_SANDBOX_SESSION
+RC
+            cat > "$run/$id/.zshrc" <<'RC'
+if [[ -v T3_ORIGINAL_ZDOTDIR ]]; then
+    ZDOTDIR=$T3_ORIGINAL_ZDOTDIR
+else
+    unset ZDOTDIR
+fi
+unset T3_ORIGINAL_ZDOTDIR
+[[ ! -r ${ZDOTDIR-$HOME}/.zshrc ]] || source "${ZDOTDIR-$HOME}/.zshrc"
+source "/run/user/t3-sandbox/$T3_SANDBOX_SESSION/agents"
+RC
+            unset T3_ORIGINAL_ZDOTDIR
+            [[ ! -v ZDOTDIR ]] || export T3_ORIGINAL_ZDOTDIR=$ZDOTDIR
+            export ZDOTDIR="$run/$id"
+            args=(-i) ;;
+        fish)
+            args=(-i -C '
+                function claude; /usr/local/bin/claude $argv; end
+                function codex; /usr/local/bin/codex $argv; end
+                function pi; /usr/local/bin/pi $argv; end
+                function t3; /run/user/t3-sandbox/t3-background $argv; end') ;;
+        *)
+            cat > "$run/$id/bashrc" <<'RC'
+[[ ! -r ~/.bashrc ]] || source ~/.bashrc
+source "/run/user/t3-sandbox/$T3_SANDBOX_SESSION/agents"
+RC
+            args=(--rcfile "$run/$id/bashrc" -i) ;;
+    esac
+    echo "This shell is OUTSIDE the jail in the project's container."
+    echo "claude, codex, pi and t3 run jailed. Run t3 to start T3 Code."
+    # No terminal input or output for hooks, which may run indefinitely.
+    timeout -k 5 300 bash "$run/$id/attach" </dev/null >/dev/null 2>&1 &
+    echo "$!" > "$run/$id/hook"
+    while :; do
+        "$sh" "${args[@]}"
+        lock
+        if ! running || peers "$id"; then
+            # Drop our registration before another exiting shell decides.
+            rm -f "$run/$id/pid"
+            unlock
+            break
+        fi
+        unlock
+        confirm_stop && break
+        trap - INT
+    done
+    trap - INT
+    finish "$id"
+}
+
+watch() {
+    local dir=$run/$1
+    for _ in {1..180}; do
+        [[ -d $dir ]] || return
+        [[ -s $dir/pid ]] && break
+        sleep .5
+    done
+    [[ -s $dir/pid ]] || return
+    printf +
+    while [[ -e $dir/pid ]]; do
+        if [[ -f $dir/window ]] && rm "$dir/window"; then printf .; fi
+        sleep 1
+    done
+}
+
+case ${1:-} in
+    '') start ;;
+    stop) lock; if stop; then echo "T3 Code stopped."; else echo "T3 Code is not running."; fi ;;
+    _watch) [[ $2 =~ ^[a-f0-9]{32}$ ]] && watch "$2" ;;
+    _session) [[ $2 =~ ^[a-f0-9]{32}$ ]] && session "$2" "$3" "$4" "$5" ;;
+    _end) [[ $2 =~ ^[a-f0-9]{32}$ ]] && finish "$2" ;;
+    *) exec "$real" "$@" ;;
+esac

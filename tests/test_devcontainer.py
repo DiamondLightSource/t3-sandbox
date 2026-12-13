@@ -262,6 +262,14 @@ def test_cli_failure_hides_diagnostics(project: Path) -> None:
         read_config(project, [sys.executable, "-c", "raise SystemExit('sensitive')"])
 
 
+@pytest.mark.parametrize(
+    "target", ["/run/user/t3-sandbox", "/var/run/user/t3-sandbox/log"]
+)
+def test_private_runtime_mount(project: Path, target: str) -> None:
+    with pytest.raises(RefusalError, match="private launcher storage"):
+        make_plan(project, workspaceMount=f"type=bind,src={project},dst={target}")
+
+
 def test_socket_alias(project: Path) -> None:
     alias = project / "alias"
     alias.symlink_to("/var/run/docker.sock")
