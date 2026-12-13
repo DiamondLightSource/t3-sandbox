@@ -20,6 +20,13 @@ jobs:
           export SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct) &&
           uvx --from build pyproject-build
 
+      - name: Check distribution licence and notices
+        run: |
+          for file in LICENSE NOTICE; do
+            tar -xOf dist/*.tar.gz --wildcards "*/$file" | cmp "$file" -
+            unzip -p dist/*.whl "*.dist-info/licenses/$file" | cmp "$file" -
+          done
+
       - name: Upload sdist and wheel as artifacts
         uses: actions/upload-artifact@v7
         with:
