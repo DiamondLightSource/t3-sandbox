@@ -59,5 +59,6 @@ Close all project shells before recreating or cleaning. Both operations lose
 manual installs. The window checks that the project container owns the port.
 Clicked web links may open in your usual browser, so check where they lead.
 
-The window and tests come from [claude-sandbox](https://github.com/DiamondLightSource/claude-sandbox)
+The window, its link handling and their tests are adapted from
+[claude-sandbox](https://github.com/DiamondLightSource/claude-sandbox)
 under Apache-2.0. You don't need that package on the host.

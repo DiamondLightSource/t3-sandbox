@@ -1,3 +1,4 @@
+# Adapted for t3-sandbox from DiamondLightSource/claude-sandbox (Apache-2.0).
 """T3 Code's window, outside the jail.
 
 The T3 server is jailed, but the page it serves is drawn by a browser on the

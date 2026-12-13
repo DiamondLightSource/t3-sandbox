@@ -1,3 +1,4 @@
+# Adapted for t3-sandbox from DiamondLightSource/claude-sandbox (Apache-2.0).
 """Links out of T3 Code's window: which open, and where."""
 
 import json
