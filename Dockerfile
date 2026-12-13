@@ -1,0 +1,28 @@
+FROM ghcr.io/diamondlightsource/ubuntu-devcontainer:resolute AS runtime
+USER root
+
+# Keep project interpreters separate from the sandbox's private Python.
+ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
+RUN uv python install --no-config --no-cache --no-bin 3.14
+
+# The public install command probes the build host. Use the wheel's image
+# bootstrap instead and check namespaces at every container start.
+ARG CLAUDE_SANDBOX_VERSION=5.4.0b4
+ARG T3_VERSION=0.1.16
+RUN echo "claude-sandbox==${CLAUDE_SANDBOX_VERSION} --hash=sha256:87056f53a327b1ff9d1700b5a90ec909ad8df69986de285b1c68a23b951f212a" \
+    | uv pip install --python 3.14 --no-cache --no-deps --require-hashes --target /opt/sandbox -r - \
+    && WITH_T3=1 bash /opt/sandbox/claude_sandbox/tree/.devcontainer/claude-sandbox/install.sh --image-build \
+    && cd /usr/libexec/claude-sandbox \
+    && test -x claude && test -x codex-dist/bin/codex && test -x pi-dist/pi \
+    && test -x t3-dist/t3 && test "$(cat t3-dist/.sandbox-version)" = "$T3_VERSION" \
+    && apt-get dist-clean
+
+# Preserve the sandbox shims' precedence over writable project commands.
+ENV UV_CACHE_DIR=/cache/uv \
+    UV_PROJECT_ENVIRONMENT=/cache/venv \
+    VIRTUAL_ENV=/cache/venv \
+    PATH="${PATH}:/cache/venv/bin"
+
+COPY container/start.sh /usr/local/bin/t3-sandbox-start
+ENTRYPOINT ["/bin/bash", "/usr/local/bin/t3-sandbox-start"]
+CMD ["sleep", "infinity"]

@@ -1,0 +1,80 @@
+name: Default image
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      IMAGE: localhost/t3-sandbox:${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and test under rootless Podman
+        run: |
+          command -v podman || sudo apt-get install -y podman
+          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
+          podman build --ignorefile Dockerfile.dockerignore --target runtime -t "$IMAGE" .
+          test "$(podman image inspect --format '{{.Architecture}}' "$IMAGE")" = "${{ matrix.arch }}"
+          bash container/smoke.sh
+      - name: Save tested image for release
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag'
+        run: podman save -o image.tar "$IMAGE"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag'
+        with:
+          name: image-${{ matrix.arch }}
+          path: image.tar
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && github.repository == 'DiamondLightSource/t3-sandbox'
+    environment: image-release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Require a published versioned release at the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" | jq -e '.draft == false'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: image-*
+      - name: Publish the two tested images under one version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          command -v podman || sudo apt-get install -y podman
+          podman manifest create localhost/release
+          for arch in amd64 arm64; do
+            podman load -i "image-$arch/image.tar"
+            podman manifest add localhost/release "containers-storage:localhost/t3-sandbox:$arch"
+          done
+          podman manifest inspect localhost/release |
+            jq -e '[.manifests[].platform.architecture] | sort == ["amd64", "arm64"]'
+          echo "$GH_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          podman manifest push --all localhost/release "docker://ghcr.io/diamondlightsource/t3-sandbox:$GITHUB_REF_NAME"
