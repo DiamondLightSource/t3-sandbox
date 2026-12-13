@@ -14,6 +14,7 @@ opener is available, copy the address and check it before opening it.
 ```{toctree}
 :hidden:
 
+migration
 contributing
 ```
 
