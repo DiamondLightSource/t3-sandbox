@@ -317,6 +317,14 @@ def _launch(
         "ps", "-aq", "--no-trunc", "--filter", f"label={LABEL}={plan.identity}"
     )
     cid = container_id(existing) if existing else None
+    key = project_key(project, plan.image)
+    record = folder.parent / (key + ".container")
+    volume = f"t3-sandbox-{key}"
+    if not cid and podman("ps", "-aq", "--no-trunc", "--filter", f"volume={volume}"):
+        raise RefusalError(
+            "Another container uses this T3 volume. "
+            f"Check podman ps -a --filter volume={volume} before retrying."
+        )
     building = (not cid or recreate) and any(
         plan.override.get(k) for k in ("dockerFile", "build", "features")
     )
@@ -336,7 +344,6 @@ def _launch(
         raise RefusalError("Devcontainer changed during launch")
     login = next(m["source"] for m in plan.mounts if m["target"] == LOGIN)
     Path(login).mkdir(mode=0o700, parents=True, exist_ok=True)
-    record = folder.parent / (project_key(project, plan.image) + ".container")
     stopped = False
     if cid:
         data = inspect(cid, plan.identity)

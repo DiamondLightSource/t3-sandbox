@@ -195,6 +195,7 @@ source "/run/user/t3-sandbox/$T3_SANDBOX_SESSION/agents"
 RC
             args=(--rcfile "$run/$id/bashrc" -i) ;;
     esac
+    printf '\n\n'
     echo "This shell is OUTSIDE the jail in the project's container."
     echo "claude, codex, pi and t3 run jailed. Run t3 to start T3 Code."
     # No terminal input or output for hooks, which may run indefinitely.

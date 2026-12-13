@@ -5,6 +5,7 @@ import pty
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from io import StringIO
 from pathlib import Path
 
@@ -130,6 +131,24 @@ def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
      "remoteEnv":{"PROJECT":"${localWorkspaceFolderBasename}"},
      "postAttachCommand":"touch attached && sleep 240"}"""
     volume = f"t3-sandbox-{project_key(project)}"
+    prototype_volume = f"t3-sandbox-project-{project_key(project)[:12]}"
+    prototype_label = f"io.diamondlightsource.t3-sandbox.project={project}"
+
+    def old_container(name: str) -> str:
+        return engine.container_id(
+            engine.podman(
+                "create",
+                "--label",
+                prototype_label,
+                "--volume",
+                f"{name}:/root/.t3",
+                "docker.io/library/debian:trixie-slim",
+                "sleep",
+                "infinity",
+            )
+        )
+
+    prototype = None
     cid = None
     try:
         # A non-root image must be refused before either entrypoint or hook.
@@ -145,7 +164,18 @@ def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         with pytest.raises(RefusalError, match="must run as root"):
             container.provision(project)
         assert not (project / "ran").exists()
+        prototype = old_container(prototype_volume)
+        lookup = ("ps", "-aq", "--no-trunc", "--filter", f"label={prototype_label}")
+        started = ("inspect", "--format", "{{.State.StartedAt}}", prototype)
+        before = engine.podman(*started)
         config.write_text(original)
+        # An unrecorded packaged container has the same old label but uses
+        # the full-hash volume. Only that container should block creation.
+        cid = old_container(volume)
+        with pytest.raises(RefusalError, match="Another container uses"):
+            container.provision(project)
+        engine.podman("rm", cid)
+        cid = None
         first = container.provision(project)
         cid = first.id
         assert not (project / "attached").exists()
@@ -170,6 +200,7 @@ def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
             "exec", "-w", first.workspace, cid, "t3", "policy", "show", timeout=90
         )
         assert container.provision(project) == first
+        assert engine.podman(*lookup) == prototype
         engine.podman("exec", cid, "rm", "/started")
         engine.podman("stop", "-t", "2", cid)
         assert container.provision(project) == first
@@ -180,9 +211,20 @@ def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
             engine.podman("exec", cid, "cat", "/root/.t3/creates") == "created\ncreated"
         )
         assert config.read_text() == original
-    finally:
-        if cid:
-            subprocess.run(["podman", "rm", "-f", cid], timeout=30, capture_output=True)
-        subprocess.run(
-            ["podman", "volume", "rm", volume], timeout=30, capture_output=True
+        record = (
+            Path.home()
+            / ".local/state/t3-sandbox/approvals"
+            / (project_key(project) + ".container")
         )
+        assert cli.clean(project, record, False) == 0
+        cid = None
+        assert engine.podman(*started) == before
+        assert engine.podman(*lookup) == prototype
+    finally:
+        for container_id in (prototype, cid):
+            if container_id:
+                with suppress(RefusalError):
+                    engine.podman("rm", "-f", container_id, timeout=30)
+        for name in (prototype_volume, volume):
+            with suppress(RefusalError):
+                engine.podman("volume", "rm", name, timeout=30)
