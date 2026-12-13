@@ -646,7 +646,13 @@ def _run(
             f"nothing is listening on 127.0.0.1:{port}. Start the server first."
         )
     if container and not held_by(container, server):
-        raise BrowserError(f"the server on 127.0.0.1:{port} is not this project's.")
+        raise BrowserError(
+            f"could not confirm that container {container[1]} owns port {port}."
+        )
+    if not container:
+        print(
+            "Warning: server ownership unchecked without --container.", file=sys.stderr
+        )
     profile = profile_dir(env, port)
     if window_open(profile):
         raise BrowserError(f"T3 Code's window for port {port} is already open.")

@@ -252,7 +252,10 @@ def test_the_server_must_be_the_projects_own(
         assert not t3.held_by((str(tmp_path / "absent"), "mine"), t3.listener(port))
         ns = argparse.Namespace(port=port)
         assert t3.run(ns, env, (engine, "other")) == 1
-    assert "is not this project's" in capsys.readouterr().err
+    assert (
+        f"could not confirm that container other owns port {port}"
+        in capsys.readouterr().err
+    )
     assert not (tmp_path / ".local").exists()  # no profile touched
 
 

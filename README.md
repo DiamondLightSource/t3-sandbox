@@ -6,13 +6,15 @@ in a project's devcontainer. It is independent of T3 Code's authors.
 So far this package provides the Linux browser window and link handling.
 There is no launcher or container image yet. The window uses rootless Podman
 to isolate Chrome, Chromium or Edge on a network with only a relay to the
-local server. Each project and port gets a separate browser profile.
+local server. The current directory and port determine the browser profile.
 
-From this checkout, open a running T3 Code server with its container name
-and port in place of `my-project` and `3773` below.
+Run from the **project's own directory** so projects using the same port
+keep separate browser data. Supply the path to this checkout and the running
+T3 Code server's container name and port.
 
 ```sh
-uv run python -I -m t3_sandbox.window --container podman my-project --port 3773
+uv run --project /path/to/t3-sandbox python -I -m t3_sandbox.window \
+    --container podman my-project --port 3773
 ```
 
 Keep `--container` on shared hosts. Without it, the window skips the check
