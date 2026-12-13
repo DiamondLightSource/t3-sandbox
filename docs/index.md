@@ -15,13 +15,11 @@ opener is available, copy the address and check it before opening it.
 :hidden:
 
 migration
+image
 contributing
 ```
 
 ## Devcontainer checks under development
-
-See the [default image guide](https://github.com/DiamondLightSource/t3-sandbox/blob/main/container/README.md)
-for rootless Podman builds, startup checks and the release process.
 
 The Python launcher modules can read a project with the devcontainer CLI,
 prepare an override in memory and ask for approval. They leave project files
