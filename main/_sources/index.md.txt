@@ -46,6 +46,7 @@ opener is available, copy the address and check it before opening it.
 :hidden:
 
 migration
+image
 contributing
 ```
 
