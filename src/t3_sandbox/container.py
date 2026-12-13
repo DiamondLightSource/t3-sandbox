@@ -369,12 +369,17 @@ def _launch(
         check_inspection(plan, [inspect(container.id, plan.identity)])
         if plan.image:
             wait_ready(container.id)
+            ready = READY
+            if plan.override.get("containerEnv", {}).get("T3_SANDBOX_MULTI"):
+                ready += (
+                    'test "$T3_SANDBOX_MULTI" = 1 && test -x /usr/local/libexec/t3-uv'
+                )
             podman(
                 "exec",
                 container.id,
                 "sh",
                 "-ec",
-                READY,
+                ready,
                 action="Checking pinned image tools",
             )
         else:

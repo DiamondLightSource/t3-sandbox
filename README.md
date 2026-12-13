@@ -37,6 +37,11 @@ mode requires `git config --local gc.pruneExpire never`. This retains objects
 needed by hidden worktrees and can increase disk usage. Read “Launcher
 image” in `docs/index.md` for garbage collection precautions and local builds.
 
+You can also launch from a non-Git directory of trusted clones, such as
+`~/code`. One image server covers the entire writable directory. Review the
+batch Git setup prompt, then `cd` into each clone for `uv sync` and `uv run`.
+See “Multiple repositories” in `docs/index.md` before adding more clones.
+
 Once the image beta is published, try it in a project without a devcontainer.
 
 ```sh

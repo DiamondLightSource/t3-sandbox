@@ -1,0 +1,16 @@
+#!/bin/bash
+set -euo pipefail
+
+# Worktrees of a clone share its common directory, including under /root/.t3.
+if [[ ${T3_SANDBOX_MULTI:-} == 1 ]]; then
+    if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+        key=$(printf %s "$common" | sha256sum)
+        export UV_PROJECT_ENVIRONMENT="/cache/venv-${key%% *}"
+        if [[ -L $UV_PROJECT_ENVIRONMENT ]]; then
+            echo "t3-sandbox: unsafe repository environment path" >&2
+            exit 1
+        fi
+        unset VIRTUAL_ENV
+    fi
+fi
+exec /usr/local/libexec/t3-uv "$@"

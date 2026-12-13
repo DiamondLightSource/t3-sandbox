@@ -1,5 +1,8 @@
 # Default image
 
+Copier’s `docker: false` is intentional. Template 5.6.0 generates a different
+application entrypoint and a competing tag publisher.
+
 Build and test from the repository root on a disposable Linux host with
 rootless Podman, user namespaces and /dev/net/tun. The smoke test uses host
 networking and loopback port 3775. All mounts are temporary.
@@ -54,7 +57,11 @@ Run `uv sync` and `uv run python` for the project. Bare `python3` can resolve
 to Ubuntu's interpreter because system commands precede the writable
 `/cache/venv/bin` on PATH. The host checkout's `.venv` stays untouched.
 
-Worktrees in one T3 server share its environment. The cache volume survives
+When launching from a non-Git parent of clones, the image’s uv wrapper
+selects a cached environment by Git common directory. Run `uv sync` and
+`uv run` from inside each clone. Worktrees of the same clone share it.
+For a single project the environment remains `/cache/venv`.
+The cache volume survives
 recreation, but downloaded interpreters live in the container. Startup may
 need to download them again. A change of interpreter, including fallback,
 replaces the cached venv and its packages. Run `uv sync` again afterwards.

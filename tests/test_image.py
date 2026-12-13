@@ -327,9 +327,13 @@ def test_image_actions(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         cli.launch(project, args)
     record.write_text(CID)
     args.threads = True
+    child = f"t3-sandbox-git-{key}-{'a' * 64}"
+    podman.return_value = child + "\n" + child + "-foreign"
     monkeypatch.setattr(sys, "stdin", Terminal("delete"))
     assert cli.launch(project, args) == 0
     podman.assert_any_call("volume", "rm", "t3-sandbox-" + key)
+    podman.assert_any_call("volume", "rm", child)
+    assert not any(child + "-foreign" in c.args for c in podman.call_args_list)
     podman.assert_called_with(
         "volume", "rm", "t3-sandbox-git-" + key, optional=True, action=ANY
     )
@@ -539,3 +543,81 @@ def test_clean_missing_registry_only(
     else:
         with pytest.raises(RefusalError, match=f"{registry} failed .*exit {status}"):
             cli.clean(project, record, threads=True, image=True)
+
+
+def test_parent_image(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clones = [project / name for name in ("first", "another clone")]
+    for clone in clones:
+        subprocess.run(["git", "init", "-q", str(clone)], check=True)
+        (clone / ".devcontainer.json").write_text("invalid")
+    configs = [c / ".git/config" for c in clones]
+    before = [c.read_bytes() for c in configs]
+    monkeypatch.setattr(sys, "stdout", Terminal())
+    monkeypatch.setattr(sys, "stdin", Terminal("no"))
+    with pytest.raises(RefusalError, match="declined"):
+        image.image_plan(project, tmp_path, IMAGE)
+    assert [c.read_bytes() for c in configs] == before
+    assert not any((c / ".git/worktrees").exists() for c in clones)
+    monkeypatch.setattr(sys, "stdin", Terminal("yes"))
+    plan = image.image_plan(project, tmp_path, IMAGE)
+    assert plan.override["containerEnv"] == {"T3_SANDBOX_MULTI": "1"}
+    assert sum(m["target"] == "/root/.t3" for m in plan.mounts) == 1
+    binds = [
+        a.removeprefix("--volume=")
+        for a in plan.override["runArgs"]
+        if a.startswith("--volume=")
+    ]
+    assert len(binds) == 2
+    worktrees.check_registry(plan, binds)
+    with pytest.raises(RefusalError, match="private Git"):
+        worktrees.check_registry(plan, binds[:1])
+    assert image.image_plan(project, tmp_path, IMAGE).override == plan.override
+    standalone = image.image_plan(clones[0], tmp_path, IMAGE)
+    assert standalone.mounts[-1]["source"] not in {m["source"] for m in plan.mounts}
+    subprocess.run(["git", "init", "-q", str(project / "new")], check=True)
+    with pytest.raises(RefusalError, match="Recreate"):
+        worktrees.check_registry(plan, binds)
+    monkeypatch.setattr(sys, "stdin", Terminal("yes"))
+    changed = image.image_plan(project, tmp_path, IMAGE)
+    assert container._reuse_key(changed) != container._reuse_key(plan)
+    subprocess.run(
+        ["git", "-C", str(clones[1]), "config", "gc.pruneExpire", "now"], check=True
+    )
+    with pytest.raises(RefusalError, match="gc.pruneExpire"):
+        image.image_plan(project, tmp_path, IMAGE)
+
+
+@pytest.mark.parametrize("name", [".git", ".git/config", ".git/worktrees"])
+def test_parent_rejects_links(project: Path, tmp_path: Path, name: str) -> None:
+    clone = project / "child"
+    subprocess.run(["git", "init", "-q", str(clone)], check=True)
+    path = clone / name
+    target = tmp_path / "outside"
+    if path.exists():
+        path.rename(target)
+    path.symlink_to(target)
+    with pytest.raises(RefusalError, match="ordinary Git clone"):
+        image.image_plan(project, tmp_path, IMAGE)
+
+
+def test_child_change_during_approval(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clone = project / "child"
+    subprocess.run(["git", "init", "-q", str(clone)], check=True)
+
+    def change(prompt: str) -> str:
+        subprocess.run(
+            ["git", "-C", str(clone), "config", "gc.pruneExpire", "now"], check=True
+        )
+        return "yes"
+
+    monkeypatch.setattr(sys, "stdout", Terminal())
+    monkeypatch.setattr(sys, "stdin", Terminal())
+    monkeypatch.setattr("builtins.input", change)
+    with pytest.raises(RefusalError, match="changed during approval"):
+        image.image_plan(project, tmp_path, IMAGE)
+    assert "never" not in (clone / ".git/config").read_text()
+    assert not (clone / ".git/worktrees").exists()

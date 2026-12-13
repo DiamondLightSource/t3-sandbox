@@ -109,7 +109,7 @@ def _anchored(registry: Path) -> bool:
     )
 
 
-def _anchor(registry: Path) -> None:
+def _anchor(registry: Path, *, approved: bool = False) -> None:
     # Host prune removes an empty worktrees directory, which can detach a
     # nested mount in another namespace. Git leaves locked directories alone.
     # No HEAD or gitdir: this isn't listed as a checkout.
@@ -118,13 +118,16 @@ def _anchor(registry: Path) -> None:
         return
     if anchor.is_symlink() or anchor.exists():
         raise RefusalError("Unexpected Git worktrees lock directory")
-    if not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise RefusalError("Protecting the Git worktrees directory requires a terminal")
-    print("Host Git prune can remove the mount point for private T3 registrations.")
-    if input(
-        "Create .git/worktrees/.t3-sandbox/locked to keep it? [y/N] "
-    ).strip().lower() not in ("y", "yes"):
-        raise RefusalError("Git worktrees lock declined")
+    if not approved:
+        if not sys.stdin.isatty() or not sys.stdout.isatty():
+            raise RefusalError(
+                "Protecting the Git worktrees directory requires a terminal"
+            )
+        print("Host Git prune can remove the mount point for private T3 registrations.")
+        if input(
+            "Create .git/worktrees/.t3-sandbox/locked to keep it? [y/N] "
+        ).strip().lower() not in ("y", "yes"):
+            raise RefusalError("Git worktrees lock declined")
     # Never follow project-provided symlinks or modify an existing registration.
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     fd = os.open(registry.parent, flags)
@@ -147,24 +150,121 @@ def _anchor(registry: Path) -> None:
         os.close(fd)
 
 
+def _children(project: Path) -> dict[Path, str]:
+    """Only a non-Git parent can opt into child registries."""
+    if (project / ".git").exists():
+        return {}
+    children: dict[Path, str] = {}
+    for child in sorted(project.iterdir()):
+        if child.is_symlink() or not child.is_dir():
+            continue
+        common = child / ".git"
+        if not common.is_symlink() and not common.exists():
+            continue
+        registry = common / "worktrees"
+        config = common / "config"
+        if (
+            not common.is_dir()
+            or common.resolve() != common
+            or common.stat().st_uid != os.getuid()
+            or (common / "commondir").exists()
+            or config.is_symlink()
+            or not config.is_file()
+            or registry.is_symlink()
+            or ":" in str(registry)
+        ):
+            raise RefusalError(f"Expected ordinary Git clone at {ascii(str(child))}")
+        children[common] = (
+            f"t3-sandbox-git-{project_key(project, True)}-{project_key(child)}"
+        )
+    return children
+
+
+def _setup_children(project: Path, children: dict[Path, str]) -> None:
+    missing: set[Path] = set()
+
+    def snapshot() -> list[tuple[int, int]]:
+        return [
+            (s.st_ino, s.st_ctime_ns) for s in ((c / "config").stat() for c in children)
+        ]
+
+    configs = snapshot()
+    for common in children:
+        try:
+            _git(
+                common,
+                "config",
+                "--local",
+                "--no-includes",
+                "--get-all",
+                "gc.pruneExpire",
+            )
+        except subprocess.CalledProcessError as error:
+            if error.returncode != 1:
+                raise RefusalError("Cannot read child Git configuration") from None
+            missing.add(common)
+        else:
+            _require_retention(common, None)
+    locks = [c for c in children if not _anchored(c / "worktrees")]
+    if not missing and not locks:
+        return
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise RefusalError("Protecting child Git repositories requires a terminal")
+    print(
+        f"Agents can edit all files, Git hooks and config under {ascii(str(project))}."
+    )
+    print(
+        "Protect private worktrees by creating .git/worktrees/.t3-sandbox/locked "
+        "and setting missing local gc.pruneExpire to never (uses more disk)."
+    )
+    for common in children:
+        print(
+            ascii(common.parent.name),
+            "(set gc.pruneExpire)" if common in missing else "",
+        )
+    if input("Apply these changes to trusted clones? [y/N] ").strip().lower() not in (
+        "y",
+        "yes",
+    ):
+        raise RefusalError("Child Git setup declined")
+    if _children(project) != children or snapshot() != configs:
+        raise RefusalError("Git repositories changed during approval")
+    for common in missing:
+        _git(common, "config", "--local", "--add", "gc.pruneExpire", "never")
+        _require_retention(common, None)
+    for common in locks:
+        _anchor(common / "worktrees", approved=True)
+
+
 def private_registry(plan: Plan, admin: Path | None) -> Plan:
     """Only these generated mounts may nest beneath approved workspace binds."""
     common = admin.parent.parent if admin else plan.project / ".git"
     if not common.is_dir():
+        children = _children(plan.project)
+        if children:
+            plan.override["containerEnv"] = {"T3_SANDBOX_MULTI": "1"}
+            for dot, name in children.items():
+                plan = _mount_registry(plan, dot, name, None)
+            _setup_children(plan.project, children)
         return plan
+    _require_retention(common, admin)
+    name = "t3-sandbox-git-" + project_key(plan.project, True)
+    plan = _mount_registry(plan, common, name, admin)
+    if not admin:
+        _anchor(common / "worktrees")
+    return plan
+
+
+def _mount_registry(plan: Plan, common: Path, name: str, admin: Path | None) -> Plan:
     registry = common / "worktrees"
     if registry.is_symlink() or ":" in str(registry):
         raise RefusalError("Unsafe Git worktrees mount point")
-    _require_retention(common, admin)
-    name = "t3-sandbox-git-" + project_key(plan.project, True)
     volume = mount_fields({"type": "volume", "source": name, "target": str(registry)})
     extra = [volume]
     if admin:
         own = mount_fields({"type": "bind", "source": str(admin), "target": str(admin)})
         plan.override["mounts"].append(own)
         extra.append(own)
-    else:
-        _anchor(registry)
     # The CLI mount schema cannot express nocopy. Never initialise this
     # volume with host siblings or their staged indexes.
     plan.override["runArgs"].append(f"--volume={name}:{registry}:nocopy")
@@ -174,11 +274,22 @@ def private_registry(plan: Plan, admin: Path | None) -> Plan:
 def check_registry(plan: Plan, binds: list[str]) -> None:
     admin = linked_admin(plan.project)
     common = admin.parent.parent if admin else plan.project / ".git"
-    registry = common / "worktrees"
     name = "t3-sandbox-git-" + project_key(plan.project, True)
+    registries = {common: name} if common.is_dir() else _children(plan.project)
     targets = {m["target"]: m["source"] for m in plan.mounts}
-    if not common.is_dir() and name not in targets.values():
-        return
+    if {v for v in targets.values() if v.startswith(name)} != set(registries.values()):
+        raise RefusalError("Git repositories changed. Recreate the image container")
+    for dot, volume in registries.items():
+        _check_mount(dot / "worktrees", volume, targets, binds, admin)
+
+
+def _check_mount(
+    registry: Path,
+    name: str,
+    targets: dict[str, str],
+    binds: list[str],
+    admin: Path | None,
+) -> None:
     prefix = f"{name}:{registry}:"
     if (
         not registry.is_dir()
@@ -192,4 +303,4 @@ def check_registry(plan: Plan, binds: list[str]) -> None:
         or (not admin and not _anchored(registry))
     ):
         raise RefusalError("Cannot verify private Git worktree mounts")
-    _require_retention(common, admin)
+    _require_retention(registry.parent, admin)
