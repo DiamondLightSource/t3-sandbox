@@ -1,3 +1,4 @@
+# Adapted for t3-sandbox from DiamondLightSource/claude-sandbox (Apache-2.0).
 """Links from T3 Code's window to other sites: a click opens them in the user's
 normal browser.
 

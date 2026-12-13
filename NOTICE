@@ -1,6 +1,6 @@
 t3-sandbox
 
-The window and tests come from claude-sandbox
+The window, its link handling and their tests are adapted from claude-sandbox
 (https://github.com/DiamondLightSource/claude-sandbox) under Apache-2.0.
 
 Copyright 2026 Giles Knap

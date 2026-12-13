@@ -1,3 +1,4 @@
+# Adapted for t3-sandbox from DiamondLightSource/claude-sandbox (Apache-2.0).
 """The T3 window's network namespace (window.py)."""
 
 import argparse
