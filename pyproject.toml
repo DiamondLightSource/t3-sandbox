@@ -16,6 +16,9 @@ dev = ["pyright", "pytest", "ruff"]
 [tool.hatch.version]
 source = "vcs"
 
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/uv.lock"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers", "--strict-config"]
