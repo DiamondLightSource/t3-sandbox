@@ -260,6 +260,12 @@ def check_environment(config: Config, grant: str | None = None) -> None:
                 and name == WRITE_GRANT
                 and env[name] == grant
             ):
+                if name == "CLAUDE_SANDBOX_NO_FORGE":
+                    raise RefusalError(
+                        "Reserved jail environment setting CLAUDE_SANDBOX_NO_FORGE. "
+                        "Set no-forge in the container's /etc/claude-sandbox.conf "
+                        "before removing the project restriction"
+                    )
                 raise RefusalError(f"Reserved jail environment setting {ascii(name)}")
         if any(
             name in env

@@ -23,6 +23,9 @@ cd /path/to/project
 t3-sandbox
 ```
 
+After reviewing an update, run `uv tool install --reinstall /trusted/t3-sandbox`.
+This installs from the package metadata without enforcing the development lockfile.
+
 Review the devcontainer, especially host commands, mounts and builds, before
 approving. A missing, unsupported or declined configuration selects the
 launcher image. Use `--image` to skip project configuration altogether.

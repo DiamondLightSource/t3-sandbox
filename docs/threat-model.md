@@ -8,8 +8,9 @@ untrusted inputs.
 ## Before launch
 
 - Keep the host launcher, Python environment, tools and caches out of
-  writable mounts. The launcher refuses overlaps with its package or
-  Python prefix, but it has already imported code by then. For development,
+  writable mounts. The launcher checks its package, virtual environment,
+  interpreter directory and standard library after importing code. It cannot
+  protect every tool or command wrapper on the host. For development,
   run a trusted copy against a disposable project elsewhere. To work on
   the launcher itself, use a separate installed copy outside the entire
   DLS parent mount. Never run an agent-edited environment on the host.

@@ -20,9 +20,15 @@ Omit `--image` to try the project first. Answering no, a missing configuration
 or an unsupported project option selects the image. Invalid environment
 settings, engine endpoints and reserved jail variables (`CLAUDE_SANDBOX_*`,
 `IS_SANDBOX`, `IS_SANDBOX_AGENT`) stop discovery. Image mode ignores project
-restrictions, including `CLAUDE_SANDBOX_NO_FORGE`. Check which credentials
-will be shared before explicitly choosing it. Approval requires
-a terminal. A configuration read error or timeout stops the launch, as do
+restrictions, including `CLAUDE_SANDBOX_NO_FORGE`.
+
+To keep the jail from mounting the usual GitHub and GitLab credential
+directories, put `no-forge` on its own line in the trusted container
+image's `/etc/claude-sandbox.conf`. Verify the setting in the image before
+removing the project variable. Check other shared login files separately.
+Do not switch to an image without equivalent restrictions.
+
+Approval requires a terminal. A configuration read error or timeout stops the launch, as do
 build, inspection and startup failures. Use `--image` to skip discovery.
 The launcher generates a private configuration outside the checkout. Both
 the workspace and workdir use the canonical host path. Choose a folder

@@ -677,6 +677,9 @@ def test_base_interpreter(project: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(sys, "base_prefix", "/usr")
     monkeypatch.setattr(sys, "prefix", "/usr")
     approval.check_launcher(Path("/usr/share/doc"))
+    monkeypatch.setattr(sys, "executable", "/usr/bin/python3")
+    with pytest.raises(RefusalError, match="Install t3-sandbox"):
+        approval.check_launcher(Path("/usr/bin"))
     with pytest.raises(RefusalError, match="Install t3-sandbox"):
         approval.check_launcher(Path("/usr"))
 
@@ -694,5 +697,6 @@ def test_no_fallback_dropping_jail_policy(project: Path, privileged: bool) -> No
     output = json.dumps({"configuration": config})
     with pytest.raises(RefusalError, match="NO_FORGE") as error:
         read_config(project, [sys.executable, "-c", f"print({output!r})"])
+    assert "no-forge" in str(error.value)
     assert not isinstance(error.value, UnsupportedError)
     assert "sensitive" not in str(error.value)

@@ -145,6 +145,7 @@ def check_launcher(source: Path) -> None:
         Path(__file__).parent,
         Path(sys.prefix),
         Path(os.__file__).parent,
+        Path(sys.executable).resolve().parent,
         base,
     ):
         for location in (path.absolute(), path.resolve()):
