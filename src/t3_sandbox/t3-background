@@ -54,7 +54,9 @@ start() {
         (umask 077; : > "$log") || return 1
         # Keep stdin open independently of any one terminal. When the jailed
         # command exits, terminate the rest of its private process group.
-        setsid bash -p -c '"$1" --port "$2" < <(tail -f /dev/null); kill -- -$$' \
+        # The jail guard must see writable directories ahead of its shims.
+        PATH=$user_path /usr/bin/setsid /bin/bash -p -c \
+            '"$1" --port "$2" < <(/usr/bin/tail -f /dev/null); kill -- -$$' \
             t3-sandbox-server "$real" "$port" 9>&- </dev/null >"$log" 2>&1 &
         group=$!
         echo "$group $port" > "$run/server"
@@ -236,5 +238,5 @@ case ${1:-} in
     _watch) [[ $2 =~ ^[a-f0-9]{32}$ ]] && watch "$2" ;;
     _session) [[ $2 =~ ^[a-f0-9]{32}$ ]] && session "$2" "$3" "$4" "$5" ;;
     _end) [[ $2 =~ ^[a-f0-9]{32}$ ]] && finish "$2" ;;
-    *) exec "$real" "$@" ;;
+    *) PATH=$user_path exec "$real" "$@" ;;
 esac

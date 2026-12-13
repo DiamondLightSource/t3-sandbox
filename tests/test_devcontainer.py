@@ -72,7 +72,6 @@ def test_dls(project: Path, tmp_path: Path) -> None:
     }
     cli = tmp_path / "cli.py"
     cli.write_text(f"""import sys
-from dataclasses import replace
 assert sys.argv[1:4] == ['read-configuration','--docker-path','podman']
 assert sys.argv[sys.argv.index('--workspace-folder')+1] == {str(project)!r}
 label = sys.argv[sys.argv.index('--id-label')+1]
@@ -536,6 +535,8 @@ def test_protect_launcher(
         "CLAUDE_SANDBOX_T3_AGENTS",
         "CLAUDE_SANDBOX_WORKSPACE_ROOT",
         "CLAUDE_SANDBOX_UNKNOWN",
+        "IS_SANDBOX",
+        "IS_SANDBOX_AGENT",
     ],
 )
 def test_reserved_settings(project: Path, key: str, name: str) -> None:
@@ -626,7 +627,23 @@ def test_image_environment(project: Path) -> None:
         "VIRTUAL_ENV=/cache/venv",
     ]
     data["Config"]["Env"] = defaults + [grant]
+    labels = data["Config"]["Labels"]
+    labels["devcontainer.metadata"] = json.dumps(
+        [
+            {"remoteUser": "root"},
+            {"containerEnv": {key: str(common)}, "overrideCommand": False},
+        ]
+    )
     check_inspection(plan, [data])
+    for setting in (
+        {"containerEnv": {key: str(common) + "/other"}},
+        {"remoteEnv": {key: str(common)}},
+        {"containerEnv": {"IS_SANDBOX": "1"}},
+    ):
+        bad = deepcopy(data)
+        bad["Config"]["Labels"]["devcontainer.metadata"] = json.dumps([setting])
+        with pytest.raises(RefusalError, match="Reserved"):
+            check_inspection(plan, [bad])
     for extra in (
         [],
         [grant, grant],
@@ -638,4 +655,19 @@ def test_image_environment(project: Path) -> None:
         with pytest.raises(RefusalError):
             check_inspection(plan, [data])
     data["Config"]["Env"] = defaults
-    check_inspection(replace(plan, override={"image": image}), [data])
+    standalone = replace(plan, override={"image": image})
+    with pytest.raises(RefusalError, match="Reserved"):
+        check_inspection(standalone, [data])
+    labels.clear()
+    check_inspection(standalone, [data])
+
+
+def test_base_interpreter(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sys, "base_prefix", str(project / "python"))
+    with pytest.raises(RefusalError, match="Install t3-sandbox"):
+        approve(make_plan(project), terminal=Terminal("y"))
+    monkeypatch.setattr(sys, "base_prefix", "/usr")
+    monkeypatch.setattr(sys, "prefix", "/usr")
+    approval.check_launcher(Path("/usr/share/doc"))
+    with pytest.raises(RefusalError, match="Install t3-sandbox"):
+        approval.check_launcher(Path("/usr"))

@@ -34,9 +34,10 @@ Rootless Podman maps container root to your host account. The pre-start
 gate checks the container ID, mounts, users, privileges and environment
 before allowing startup. It cannot inspect volume contents, establish image
 integrity or constrain code already running. Project environment settings
-and image metadata cannot supply `CLAUDE_SANDBOX_*` controls. Image mode
-can grant writes to approved shared Git metadata. Shell startup files and
-hooks can still change the environment or replace tools.
+and image metadata cannot set `IS_SANDBOX` or `IS_SANDBOX_AGENT`.
+The launcher reserves `CLAUDE_SANDBOX_*` controls. In image mode it
+allows the CLI to repeat the exact approved Git write grant in metadata.
+Shell startup files and hooks can still change the environment or replace tools.
 
 The root shell, entrypoint and hooks have writable mounts and host networking,
 including access to host loopback services and the tunnel device.

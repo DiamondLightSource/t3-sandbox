@@ -13,6 +13,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 Config = dict[str, Any]
+WRITE_GRANT = "CLAUDE_SANDBOX_ALLOW_WRITE"
 LOGIN = "/user-terminal-config"
 STATE = "/root/.t3"
 RUN = "/run/user/t3-sandbox"
@@ -228,7 +229,21 @@ def _run_args(args: list[Any]) -> bool:
     return root
 
 
-def check_environment(config: Config, *, image: bool = False) -> None:
+def reserved_setting(name: str) -> bool:
+    return name.startswith("CLAUDE_SANDBOX_") or name in (
+        "IS_SANDBOX",
+        "IS_SANDBOX_AGENT",
+    )
+
+
+def image_grant(config: Config, image: bool) -> str | None:
+    env = config.get("containerEnv", {})
+    if image and isinstance(env, dict):
+        return cast(Config, env).get(WRITE_GRANT)
+    return None
+
+
+def check_environment(config: Config, grant: str | None = None) -> None:
     for key in ("remoteEnv", "containerEnv"):
         if not isinstance(config.get(key, {}), dict):
             raise RefusalError(f"Invalid {key}")
@@ -236,8 +251,11 @@ def check_environment(config: Config, *, image: bool = False) -> None:
         for name in env:
             if "=" in name or "$" in name or "\0" in name:
                 raise RefusalError("Invalid environment name")
-            if name.startswith("CLAUDE_SANDBOX_") and not (
-                image and key == "containerEnv" and name == "CLAUDE_SANDBOX_ALLOW_WRITE"
+            if reserved_setting(name) and not (
+                grant
+                and key == "containerEnv"
+                and name == WRITE_GRANT
+                and env[name] == grant
             ):
                 raise RefusalError("Reserved jail environment setting")
         if any(
@@ -292,7 +310,7 @@ def prepare(project: Path, file: Path, config: Config, *, image: bool = False) -
     for key in ("runArgs", "mounts"):
         if not isinstance(config.get(key, []), list):
             raise RefusalError(f"Invalid {key}")
-    check_environment(config, image=image)
+    check_environment(config, image_grant(config, image))
     root = _run_args(config.get("runArgs", []))
     workspace = mount_fields(
         config.get(

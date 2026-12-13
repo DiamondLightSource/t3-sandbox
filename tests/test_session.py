@@ -139,6 +139,10 @@ def helper(tmp_path: Path) -> Path:
     helper.chmod(0o700)
     real.write_text("""#!/bin/bash
 [[ $CLAUDE_SANDBOX_T3_AGENTS == 'codex pi' ]] || exit 1
+if [[ -n $EXPECTED_PATH ]]; then
+    [[ $PATH == "$EXPECTED_PATH" ]] || exit 1
+    [[ $1 != --version ]] || exit 0
+fi
 umask > inherited
 echo 'Token: dummy'
 echo 'server is ready'
@@ -152,13 +156,15 @@ cat >/dev/null
 def test_background(tmp_path: Path, helper: Path, hangup: bool) -> None:
     shadow = tmp_path / "bin"
     shadow.mkdir()
-    for name in ("grep", "flock", "setsid", "sed", "timeout", "rm", "bash"):
+    for name in ("grep", "flock", "setsid", "sed", "timeout", "rm", "bash", "tail"):
         tool = shadow / name
         tool.write_text("#!/bin/sh\ntouch shadowed\nexit 1\n")
         tool.chmod(0o700)
     env = dict(
         os.environ, HOME=str(tmp_path), IS_SANDBOX="0", PATH=f"{shadow}:/usr/bin:/bin"
     )
+    env["EXPECTED_PATH"] = env["PATH"]
+    subprocess.run([str(helper), "--version"], env=env, check=True, cwd=tmp_path)
     port = str(cli.choose_port(None, None, False))
 
     def open_shell() -> subprocess.Popen[bytes]:

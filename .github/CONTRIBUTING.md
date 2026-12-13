@@ -1,6 +1,12 @@
 # Contributing
 
-Use Python 3.11 or later and uv 0.13.5 or later. From the checkout, run
+Use Python 3.11 or later and uv 0.13.5 or later. To develop this launcher
+inside its own devcontainer, install a trusted copy and its interpreter
+outside the mounted parent directory. Test an editable launcher against a
+separate disposable project whose binds exclude the launcher and its Python
+environment. Review agent edits before running anything on the host.
+
+From a trusted checkout, run
 
 ```sh
 uv sync --locked

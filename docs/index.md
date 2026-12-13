@@ -92,8 +92,10 @@ than `stop` go to the jailed command.
 Each shell starts the merged `postAttachCommand` hooks in the background.
 They have no terminal input, their output is discarded and they have five
 minutes in total. Check these commands independently if setup is incomplete.
-T3 startup waits up to a minute for the readiness message. If the port was
-taken after launch, close the shells and relaunch with a different port.
+T3 startup waits up to a minute for the readiness message. Stopping a
+timed-out server also deletes its private log, including diagnostics and
+any pairing code. If the port was taken after launch, close the shells and
+relaunch with a different port.
 
 If the launcher was killed with `SIGKILL`, its server may still own the old
 port. Relaunch without `--port` and run `t3 stop` in the new shell.
@@ -170,9 +172,9 @@ approval on every launch. Dockerfile and Feature builds require approval when
 creating or recreating a container. Reuse blocks builds.
 The launcher records approvals under `~/.local/state/t3-sandbox/approvals`.
 Unless there is a host command, it remembers explicit declines until the
-resolved configuration, devcontainer files or Dockerfile change. Remove the
-project's approval record to choose again. Declining a rebuild leaves any
-matching approval for ordinary reuse intact.
+resolved configuration, devcontainer files, Feature lockfile or Dockerfile
+change. Remove the project's approval record to choose again. Declining a
+rebuild leaves any matching approval for ordinary reuse intact.
 
 Host initialization and builds can run before inspection. Only approve trusted
 commands, build contexts and Features. The CLI passes through a Podman adapter
@@ -196,9 +198,12 @@ into the image. The reuse check does not track those inputs.
 even if the replacement fails. The T3 volume survives. A failed reuse leaves
 an already running container alone.
 
-An existing Feature lockfile is frozen. If it no longer matches the requested
-Features, review those changes and regenerate the lockfile using the project's
-devcontainer CLI workflow before retrying. Provisioning never updates it.
+The launcher fingerprints and freezes an existing Feature lockfile beside
+the configuration, either `.devcontainer/devcontainer-lock.json` or
+`.devcontainer-lock.json`. Adding, editing or removing it invalidates approval.
+Without a lockfile, Feature resolution can change between builds. Review
+transitive Features too. Regenerate stale locks with the project's devcontainer
+CLI workflow and recreate to apply changes. Provisioning never writes the lock.
 
 Startup times out after 20 minutes by default. Installation has a separate
 15-minute limit. Errors identify the stage and hide potentially sensitive

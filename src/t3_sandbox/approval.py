@@ -138,9 +138,14 @@ def _show_inputs(plan: Plan, output: TextIO) -> None:
 
 def check_launcher(source: Path) -> None:
     """Protect both editable source and the interpreter environment."""
-    for path in (Path(__file__).parent, Path(sys.prefix)):
+    # A venv can use a base interpreter installed in another writable tree.
+    # A system prefix like /usr need not exclude every bind below it.
+    base = Path(sys.base_prefix)
+    for path in (Path(__file__).parent, Path(sys.prefix), base):
         for location in (path.absolute(), path.resolve()):
-            if location.is_relative_to(source) or source.is_relative_to(location):
+            if location.is_relative_to(source) or (
+                path != base and source.is_relative_to(location)
+            ):
                 raise RefusalError(
                     "Install t3-sandbox and its Python environment outside "
                     "the project and all writable binds"
