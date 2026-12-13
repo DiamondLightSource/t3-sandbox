@@ -3,7 +3,7 @@
 import hashlib
 import json
 import os
-import shlex
+import re
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -48,12 +48,13 @@ def _commands(command: Any, output: TextIO) -> None:
             _commands(child, output)
         return
     if isinstance(command, str):
-        try:
-            lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
-            lexer.whitespace_split = True
-            words = list(lexer)
-        except ValueError:
-            words = []
+        # Only a single simple invocation. Never infer a shell program's effects.
+        if not re.fullmatch(r"[a-zA-Z0-9_./:+ -]+", command):
+            print(
+                "  Complex shell command hidden. Review the source above.", file=output
+            )
+            return
+        words = command.split()
         kind = "shell"
     elif isinstance(command, list):
         words = cast(list[str], command)
@@ -61,23 +62,26 @@ def _commands(command: Any, output: TextIO) -> None:
     else:
         raise RefusalError("Invalid initializeCommand")
     known = "sh bash env mkdir python python3 git curl wget make cp chmod node npm uv"
-    # Never quote unknown executable names. Even the first word can be a secret.
-    summary: list[str] = []
-    first = True
-    for word in words:
-        if kind == "shell" and word in (";", "&&", "||", "|", "&"):
-            summary.append(word)
-            first = True
-        elif first:
-            summary.append(word if word in known.split() else "<redacted>")
-            first = False
-        elif summary[-1] != "…":
-            summary.append("…")
-    print(f"  {kind}", *summary or ["<redacted>"], file=output)
+    if words and words[0] in known.split():
+        print(f"  {kind} {words[0]} …", file=output)
+    else:
+        print(f"  Unknown {kind} command hidden. Review the source above.", file=output)
+
+
+def _name(reference: str) -> str:
+    """Show registry names without tags, digests, URL credentials or queries."""
+    match = re.fullmatch(
+        r"([a-z0-9][a-z0-9._/-]*)(?::[\w.-]+)?(?:@sha256:[a-f0-9]{64})?", reference
+    )
+    return match[1] if match else "<redacted>"
 
 
 def _show_inputs(plan: Plan, output: TextIO) -> None:
     config = plan.override
+    if image := config.get("image"):
+        print("Image", _name(image), file=output)
+    for feature in config.get("features", {}):
+        print("Feature", _name(feature), file=output)
     build: Config = config.get("build", {})
     if name := build.get("dockerfile") or config.get("dockerFile"):
         dockerfile = (plan.file.parent / name).resolve()
@@ -120,8 +124,8 @@ def approve(
         raise RefusalError("Invalid approval record")
     digest = fingerprint(plan)
     host_command = "initializeCommand" in plan.override
-    if not host_command and record.is_file():
-        previous = record.read_text()
+    previous = record.read_text() if record.is_file() else ""
+    if previous and not host_command:
         if hashlib.sha256(plan.file.read_bytes()).digest() != plan.source_hash:
             raise RefusalError("Devcontainer changed during review. Read it again")
         if previous == digest:
@@ -134,7 +138,8 @@ def approve(
     output = output or sys.stderr
     if output is None:
         raise RefusalError("Cannot display approval prompt")
-    print(f"Review {ascii(str(plan.file))}", file=output)
+    status = "NEW" if not previous else "UNCHANGED" if previous == digest else "CHANGED"
+    print(f"{status} — review {ascii(str(plan.file))}", file=output)
     if host_command:
         print(
             "Runs initializeCommand ON THE HOST every launch. "
@@ -154,7 +159,7 @@ def approve(
     if fingerprint(plan) != digest:
         raise RefusalError("Devcontainer changed during approval")
     accepted = answer in ("y", "yes")
-    if not host_command and (accepted or answer in ("n", "no")):
+    if accepted or (not host_command and answer in ("n", "no")):
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=state, delete=False, mode="w") as temp:
             temp.write(digest if accepted else "declined " + digest)

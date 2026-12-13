@@ -30,16 +30,18 @@ and target. The override uses host networking, tun, disabled SELinux labels, an 
 
 Review host binds carefully, especially a workspace that includes sibling
 projects. Read `initializeCommand` in the project before approving. Its resolved
-arguments may contain secrets. The prompt summarises command structure,
-build paths and environment key names. Changes to the source during review
-require a fresh read. Host commands always require a terminal prompt. Other
-explicit answers are remembered under `~/.local/state/t3-sandbox/approvals`
+arguments may contain secrets. The prompt hides complex shell commands and
+shows simple command names, build paths and environment key names. Changes
+during review require a fresh read. Host commands always require a terminal
+prompt, even when the configuration matches the last approval. Other explicit
+answers are remembered under `~/.local/state/t3-sandbox/approvals`
 until the resolved configuration, devcontainer files or Dockerfile change.
 Remove the project's record to choose again.
 
 These checks do not launch a container. The lifecycle must keep project code
 and entrypoints stopped until it has checked the created container with
 `check_inspection` against the approved plan. Inspection cannot undo a host
-command or build, or verify what a named volume contains. Both the container
-user and the effective remote user must be root. An explicit project
+command or build, or verify what a named volume contains. Unexpected mounts,
+including extra volumes declared by an image, fail inspection. Both the container
+user and the effective remote user must be root. A nonempty project
 `remoteUser` overrides the last value in image metadata.

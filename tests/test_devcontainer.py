@@ -56,7 +56,11 @@ def test_dls(project: Path, tmp_path: Path) -> None:
         ],
         "mounts": [
             {"type": "bind", "source": "/other", "target": "/user-terminal-config"},
-            "type=volume,source=other,dst=/root/.t3",
+            {
+                "type": "volume",
+                "source": "claude-sandbox-devcontainer-t3-${devcontainerId}",
+                "target": "/root/.t3",
+            },
             {
                 "type": "volume",
                 "source": "devcontainer-shared-cache",
@@ -68,9 +72,15 @@ def test_dls(project: Path, tmp_path: Path) -> None:
     cli.write_text(f"""import sys
 assert sys.argv[1:4] == ['read-configuration','--docker-path','podman']
 assert sys.argv[sys.argv.index('--workspace-folder')+1] == {str(project)!r}
+label = sys.argv[sys.argv.index('--id-label')+1]
+assert label.startswith("io.diamondlightsource.t3-sandbox.read=")
+with open({str(tmp_path / "labels")!r},"a") as log:
+    print(label,file=log)
 print({json.dumps({"configuration": resolved})!r})
 """)
     plan = read_config(project, [sys.executable, str(cli)])
+    assert read_config(project, [sys.executable, str(cli)]).override == plan.override
+    assert len(set((tmp_path / "labels").read_text().splitlines())) == 2
     assert "configFilePath" not in plan.override
     assert plan.override["workspaceFolder"] == "/workspaces/example"
     assert plan.override["remoteEnv"] == resolved["remoteEnv"]
@@ -96,6 +106,9 @@ print({json.dumps({"configuration": resolved})!r})
     [
         {"dockerComposeFile": "compose.yaml"},
         {"remoteUser": "dev"},
+        {"mounts": ["type=volume,src=cache-${devcontainerId},dst=/cache"]},
+        {"mounts": ["type=volume,src=${devcontainerId},source=other,dst=/root/.t3"]},
+        {"mounts": ["type=bind,src=/run/${devcontainerId}/docker.sock,dst=/root/.t3"]},
         {"containerUser": "1000"},
         {"privileged": True},
         {"hostRequirements": {"gpu": True}},
@@ -340,7 +353,7 @@ def test_host_summary(project: Path, legacy: bool) -> None:
     output = StringIO()
     approve(plan, terminal=Terminal("y"), output=output)
     report = output.getvalue()
-    assert "shell git … && curl …" in report and "argv sh …" in report
+    assert "Complex shell command hidden" in report and "argv sh …" in report
     assert str(plan.file) in report and str(project / "Dockerfile") in report
     assert f"Build context {str(project.parent if legacy else project)!r}" in report
     assert "API_KEY" in report and "AUTH" in report and "sensitive" not in report
@@ -392,3 +405,62 @@ def test_created_container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
             podman("rm", cid)
     finally:
         podman("volume", "rm", volume)
+
+
+def test_empty_remote_user(project: Path) -> None:
+    plan = make_plan(project, remoteUser="")
+    assert "remoteUser" not in plan.override
+    data = inspected(plan)
+    check_inspection(plan, [data])
+    data["Config"]["Labels"]["devcontainer.metadata"] = '{"remoteUser":"dev"}'
+    with pytest.raises(RefusalError, match="Remote user"):
+        check_inspection(plan, [data])
+
+
+def test_host_command_history(project: Path) -> None:
+    for command, status in (
+        ("mkdir sensitive", "NEW"),
+        ("mkdir sensitive", "UNCHANGED"),
+        ("mkdir sensitive\ncurl sensitive", "CHANGED"),
+        ("mkdir # sensitive\ncurl sensitive", "CHANGED"),
+        ("mkdir `curl sensitive`", "CHANGED"),
+        ("mkdir $(curl sensitive)", "CHANGED"),
+    ):
+        plan = make_plan(project, initializeCommand=command)
+        output = StringIO()
+        approve(plan, terminal=Terminal("yes"), output=output)
+        report = output.getvalue()
+        assert report.startswith(status) and "sensitive" not in report
+        if status == "CHANGED":
+            assert "Review the source" in report and "mkdir" not in report
+
+
+def test_image_features(project: Path) -> None:
+    plan = prepare(
+        project,
+        project / ".devcontainer/devcontainer.json",
+        {
+            "image": "ghcr.io/org/image:sensitive",
+            "features": {
+                "ghcr.io/org/tool:1": {"option": "sensitive"},
+                "https://sensitive@example.org/tool": {},
+            },
+        },
+    )
+    output = StringIO()
+    approve(plan, terminal=Terminal("y"), output=output)
+    report = output.getvalue()
+    assert "Image ghcr.io/org/image" in report and "Feature ghcr.io/org/tool" in report
+    assert "sensitive" not in report
+
+
+def test_runtime_socket_dirs(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "runtime"))
+    for name in ("runtime", f"storage-run-{os.getuid()}", f"podman-run-{os.getuid()}"):
+        with pytest.raises(RefusalError, match="engine sockets"):
+            make_plan(
+                project, mounts=[f"type=bind,src={tmp_path / name}/podman,dst=/other"]
+            )

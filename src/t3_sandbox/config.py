@@ -1,6 +1,7 @@
 """Read a project through the devcontainer CLI and prepare a private override."""
 
 import json
+import os
 import re
 import subprocess
 from collections.abc import Sequence
@@ -8,6 +9,7 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, cast
+from uuid import uuid4
 
 Config = dict[str, Any]
 LOGIN = "/user-terminal-config"
@@ -58,7 +60,8 @@ def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
                 "--config",
                 str(file),
                 "--id-label",
-                f"io.diamondlightsource.t3-sandbox.project={project}",
+                # A match would substitute that container's environment and ID.
+                f"io.diamondlightsource.t3-sandbox.read={uuid4().hex}",
             ],
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -82,6 +85,17 @@ def check_socket(path: Path, *, host: bool = True) -> None:
     """Include aliases and directories that expose common engine endpoints."""
     if (host and path.is_socket()) or any(p.endswith(".sock") for p in path.parts):
         raise RefusalError("Socket mounts are unsupported")
+    if host:
+        # Rootless Podman can use XDG_RUNTIME_DIR or a temporary runtime dir.
+        tmp = Path(os.environ.get("TMPDIR") or "/tmp")
+        runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+        for folder in (
+            runtime,
+            tmp / f"storage-run-{os.getuid()}",
+            tmp / f"podman-run-{os.getuid()}",
+        ):
+            if (folder.resolve() / "podman/podman.sock").is_relative_to(path):
+                raise RefusalError("Mount exposes container engine sockets")
     for endpoint in (
         "/run/docker.sock",
         "/run/podman/podman.sock",
@@ -113,15 +127,22 @@ def mount_fields(value: Any) -> Config:
         key = {"src": "source", "dst": "target", "destination": "target"}.get(key, key)
         if key in fields or key not in ("source", "target", "type"):
             raise RefusalError("Unsupported or duplicate mount option")
-        if not isinstance(val, str) or not val or any(c in val for c in ',"\n\r\0$'):
+        if not isinstance(val, str) or not val or any(c in val for c in ',"\n\r\0'):
             raise RefusalError("Invalid or unresolved mount")
         fields[key] = val
+    if "$" in fields.get("target", ""):
+        raise RefusalError("Unresolved mount target")
     target = Path(fields.get("target", ""))
     if not target.is_absolute() or ".." in target.parts or str(target).startswith("//"):
         raise RefusalError("Invalid mount target")
     fields["target"] = str(target)
     check_socket(target, host=False)
     source = fields.get("source", "")
+    if fields.get("type") == "volume" and str(target) in (LOGIN, STATE):
+        # This name is discarded after validation, never forwarded to Podman.
+        source = source.replace("${devcontainerId}", "id")
+    if "$" in source:
+        raise RefusalError("Unresolved mount source")
     if fields.get("type") == "bind" and Path(source).is_absolute():
         check_socket(Path(source))
         path = Path(source).resolve()
@@ -154,6 +175,9 @@ def prepare(project: Path, file: Path, config: Config) -> Plan:
     project = project.resolve()
     if "dockerComposeFile" in config or "service" in config:
         raise RefusalError("Docker Compose is unsupported")
+    if config.get("remoteUser") == "":
+        config = config.copy()
+        del config["remoteUser"]
     for key in ("containerUser", "remoteUser"):
         if config.get(key, "root") not in ("root", "0"):
             raise RefusalError("The devcontainer must run as root")
