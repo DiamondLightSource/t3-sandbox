@@ -220,6 +220,22 @@ CLI workflow and recreate to apply changes. Provisioning never writes the lock.
 Startup times out after 20 minutes by default. Installation has a separate
 15-minute limit. Errors identify the stage and hide potentially sensitive
 command output. Hangup and termination interrupt startup and trigger cleanup.
-If an unrecognised container blocks startup, inspect the reported ID locally
-with `podman container inspect ID`. Verify its project label and mounts before
-removing it manually. Keep the inspection output private.
+
+(container-ownership)=
+## Container ownership after an upgrade
+
+Use one launcher version per project. Older releases can miss newer
+containers and start a second one on the same T3 volume. Close prototype
+sessions too. The current launcher leaves prototype containers alone.
+
+An **unrecognised container** has no matching host record. An older packaged
+container can also block startup by holding the T3 volume, even when stopped.
+`clean` and `window` reject the old label with an identity error. Use
+`--image` for image-mode actions.
+
+Find the container with the reported ID or `podman ps -a --filter volume=NAME`.
+Check `podman container inspect ID` privately. Verify the project bind and
+the [mode-specific volume](migration.md) at `/root/.t3`. If ownership is
+uncertain, leave it in place. For a confirmed packaged container you want
+to replace, close its sessions, save manual installs, run `podman stop ID`
+if running, then `podman rm ID` and relaunch. Keep the volume.

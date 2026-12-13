@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Migrate a T3 project from claude-sandbox &#8212; t3-sandbox 0.1.dev59+g1b0014bf7 documentation</title>
+    <title>Migrate a T3 project from claude-sandbox &#8212; t3-sandbox 0.1.dev63+ge9f6ee6ef documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=80aa550d"></script>
+    <script src="_static/documentation_options.js?v=b67f0e47"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -488,11 +488,17 @@ characters). Check <strong>container</strong> label
 folder reported by the devcontainer. The prototype’s approval directory
 does not contain the threads.</p></li>
 <li><p><strong>Current project devcontainer plan</strong> uses <code class="docutils literal notranslate"><span class="pre">t3-sandbox-&lt;full</span> <span class="pre">SHA-256&gt;</span></code>
-of the resolved host path bytes. The default bind is at
+of the resolved host path bytes. New containers use the label
+<code class="docutils literal notranslate"><span class="pre">io.diamondlightsource.t3-sandbox.launcher-project</span></code>. The default bind is at
 <code class="docutils literal notranslate"><span class="pre">/workspaces/&lt;basename&gt;</span></code>. Check the approved <code class="docutils literal notranslate"><span class="pre">workspaceMount</span></code> and
-<code class="docutils literal notranslate"><span class="pre">workspaceFolder</span></code>, including any project subfolder. Don’t infer an image
-mode volume from this rule.</p></li>
+<code class="docutils literal notranslate"><span class="pre">workspaceFolder</span></code>, including any project subfolder.</p></li>
+<li><p><strong>Launcher image</strong> uses <code class="docutils literal notranslate"><span class="pre">t3-sandbox-image-&lt;full</span> <span class="pre">SHA-256&gt;</span></code> with the same
+hash and launcher label. The project bind uses the resolved host path.</p></li>
 </ul>
+<p>Earlier packaged versions used the prototype label with the full-hash
+volumes. Never mix launcher versions for a project. See
+<a class="reference internal" href="index.html#container-ownership"><span class="std std-ref">container ownership after an upgrade</span></a>
+before replacing an older packaged container.</p>
 <p>Threads, settings and T3 worktree files live in the volume. Browser pairing
 uses a separate profile keyed by resolved project and port. Under
 <code class="docutils literal notranslate"><span class="pre">$XDG_STATE_HOME</span></code> (default <code class="docutils literal notranslate"><span class="pre">~/.local/state</span></code>), the old windows use
