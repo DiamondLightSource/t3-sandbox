@@ -81,7 +81,8 @@ def _show_inputs(plan: Plan, output: TextIO) -> None:
     if image := config.get("image"):
         print("Image", _name(image), file=output)
     for feature in config.get("features", {}):
-        print("Feature", _name(feature), file=output)
+        name = ascii(feature) if feature.startswith("./") else _name(feature)
+        print("Feature", name, file=output)
     build: Config = config.get("build", {})
     if name := build.get("dockerfile") or config.get("dockerFile"):
         dockerfile = (plan.file.parent / name).resolve()

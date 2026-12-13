@@ -459,6 +459,7 @@ def test_image_features(project: Path) -> None:
         {
             "image": "ghcr.io/org/image:sensitive",
             "features": {
+                "./local-tool": {},
                 "ghcr.io/org/tool:1": {"option": "sensitive"},
                 "https://sensitive@example.org/tool": {},
             },
@@ -467,6 +468,7 @@ def test_image_features(project: Path) -> None:
     output = StringIO()
     approve(plan, terminal=Terminal("y"), output=output)
     report = output.getvalue()
+    assert "Feature './local-tool'" in report
     assert "Image ghcr.io/org/image" in report and "Feature ghcr.io/org/tool" in report
     assert "sensitive" not in report
 

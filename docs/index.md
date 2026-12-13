@@ -26,6 +26,11 @@ Node 24.19.0 and downloads the checksum-pinned devcontainer CLI 0.92.0 from npm
 on first use. The override is temporary. Project configuration stays unchanged.
 
 Use a root Debian or Ubuntu container with a single image or Dockerfile.
+The default workspace mount includes only the selected project folder.
+For a subdirectory of a Git repository, the parent repository's `.git`
+is outside that mount. Feature builds have only been tested with simulated
+Podman. Verify them on a disposable project before relying on them.
+
 Discovery checks `.devcontainer/devcontainer.json` and `.devcontainer.json`.
 Project paths containing `=`, named subdirectories, GPU requests, nested
 mount targets and extra mount options are unsupported. Use simple binds or

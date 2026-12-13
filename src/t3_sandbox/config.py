@@ -55,6 +55,8 @@ def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
                 "read-configuration",
                 "--docker-path",
                 "podman",
+                "--mount-workspace-git-root",
+                "false",
                 "--workspace-folder",
                 str(project),
                 "--config",

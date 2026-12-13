@@ -16,6 +16,22 @@ class Terminal(StringIO):
         return True
 
 
+def test_subproject_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    project = tmp_path / "sub"
+    project.mkdir()
+    (project / ".devcontainer.json").write_text(
+        '{"image":"debian","containerEnv":{"W":"${containerWorkspaceFolder}"}}'
+    )
+    plan = container.read_config(project, container.devcontainer(tmp_path))
+    assert (
+        plan.override["containerEnv"]["W"]
+        == plan.override["workspaceFolder"]
+        == "/workspaces/sub"
+    )
+
+
 def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """CI exercises the real CLI, engine and pinned installer in a disposable HOME."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
