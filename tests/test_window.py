@@ -522,16 +522,106 @@ onload = () => {
 </script>"""
 
 
-@needs_namespace
-def test_only_the_users_clicks_open_links(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """In a real browser, which the launcher's own code confines and controls."""
+def chromium() -> str:
     browser = t3.find_browser(os.environ)
     if browser is None:
         if os.environ.get("JAIL_NETNS_REQUIRE") == "1":
             pytest.fail("no Chromium-based browser")
         pytest.skip("no Chromium-based browser")
+    return browser
+
+
+@needs_namespace
+@pytest.mark.parametrize("piped", [False, True], ids=["baseline", "links"])
+def test_dedicated_worker_replies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, piped: bool
+) -> None:
+    """Start a module worker after Links has configured the page, as on paste."""
+    browser = chromium()
+    ready = threading.Event()
+    attached = threading.Event()
+    asked: list[str] = []
+    shown: list[str] = []
+
+    class Links(links.Links):
+        def handle(self, message: links.Message) -> None:
+            super().handle(message)
+            if message.get("method") == "Target.attachedToTarget":
+                params = message["params"]
+                if params["targetInfo"]["type"] == "worker":
+                    attached.set()
+                if params["targetInfo"]["type"] == "page":
+                    # Wait for a round trip after the page's setAutoAttach.
+                    self.call(
+                        "Page.getFrameTree", params["sessionId"], lambda _: ready.set()
+                    )
+
+    monkeypatch.setattr(links, "Links", Links)
+    if not piped:
+        ready.set()
+
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            asked.append(self.path)
+            if self.path == "/":
+                body = b"""<script type="module">
+                    if (!(await fetch("/ready")).ok) throw Error("Links not ready");
+                    const worker = new Worker("/worker.js", {type: "module"});
+                    worker.onmessage = e => fetch("/reply/" + e.data);
+                    worker.postMessage("ping");
+                </script>"""
+                mime = "text/html"
+            elif self.path == "/worker.js":
+                body = b"self.onmessage = e => self.postMessage(e.data + '-pong');"
+                mime = "text/javascript"
+            else:
+                if self.path == "/ready" and not ready.wait(15):
+                    self.send_error(504)
+                    return
+                body = b""
+                mime = "text/plain"
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_port
+
+        def control(read: int, write: int) -> None:
+            links.serve(port, read, write, shown.append)
+
+        profile = tmp_path / "profile"
+        t3.restrict(profile)
+        command = t3.browser_command(browser, profile, port)
+        command.insert(1, "--headless")
+        if piped:
+            command.insert(1, "--remote-debugging-pipe")
+        deadline = time.monotonic() + 25
+
+        def done() -> bool:
+            return "/reply/ping-pong" in asked or time.monotonic() >= deadline
+
+        with t3.Confined(port) as confined:
+            confined.run(command, True, done, control if piped else None)
+        server.shutdown()
+    assert ready.is_set()
+    assert "/worker.js" in asked
+    assert attached.is_set() == piped
+    assert "/reply/ping-pong" in asked
+    assert not shown
+
+
+@needs_namespace
+def test_only_the_users_clicks_open_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In a real browser, which the launcher's own code confines and controls."""
+    browser = chromium()
     asked: list[str] = []
     sessions: list[str] = []
     windows: set[str] = set()

@@ -160,6 +160,11 @@ class Links:
                 pass
 
     def _attached(self, session: str, target: Message) -> None:
+        # Waiting for frames can leave dedicated workers paused too. Attach
+        # to release them, without installing document or click handlers.
+        if target.get("type") == "worker":
+            self.call("Runtime.runIfWaitingForDebugger", session)
+            return
         # Frames with a process of their own, such as sandboxed ones, are
         # targets too: only their clicks are of interest.
         self.call(
@@ -168,7 +173,7 @@ class Links:
             autoAttach=True,
             waitForDebuggerOnStart=True,
             flatten=True,
-            filter=[{"type": "iframe"}],
+            filter=[{"type": "iframe"}, {"type": "worker"}],
         )
         self._report_clicks(session)
         if target.get("type") == "iframe":
