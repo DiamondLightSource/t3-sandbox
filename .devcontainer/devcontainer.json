@@ -1,0 +1,26 @@
+// Minimal, for developing t3-sandbox from its own prototype. The launcher adds
+// what the sandbox needs: the network, the devices, the logins and ~/.t3.
+{
+    "name": "t3-sandbox",
+    "image": "ghcr.io/diamondlightsource/ubuntu-devcontainer:resolute",
+    "remoteEnv": {
+        // uv's cache and the venv are on a volume, which the jail can write.
+        "UV_CACHE_DIR": "/cache/uv",
+        "UV_PYTHON_CACHE_DIR": "/cache/uv-python",
+        "UV_PROJECT_ENVIRONMENT": "/cache/venv-for${localWorkspaceFolder}",
+        "VIRTUAL_ENV": "/cache/venv-for${localWorkspaceFolder}",
+        "PATH": "/cache/venv-for${localWorkspaceFolder}/bin:${containerEnv:PATH}"
+    },
+    "mounts": [
+        {
+            "source": "devcontainer-shared-cache",
+            "target": "/cache",
+            "type": "volume"
+        }
+    ],
+    // The parent folder, so that claude-sandbox can be read beside this project.
+    "workspaceMount": "source=${localWorkspaceFolder}/..,target=/workspaces,type=bind",
+    "workspaceFolder": "/workspaces/t3-sandbox",
+    // Add `&& uv sync` once there is a pyproject.toml.
+    "postCreateCommand": "uv venv --clear"
+}
