@@ -7,10 +7,20 @@ Use Linux with uv and rootless Podman. Project devcontainers must run as
 root on Debian or Ubuntu. For the window you also need a local display and Chrome, Chromium
 or Edge. Set `T3_SANDBOX_BROWSER` to choose the executable.
 
-From the **project directory**, run:
+**Use only trusted projects, images and agents.** Even in a standalone clone,
+agents can edit `.git` hooks and configuration that host Git or an IDE may
+later execute. All projects and agents share writable login and startup
+state in `~/.config/terminal-config`. Changes can affect other sessions and
+host tools that use it. See the threat model in `docs/threat-model.md`.
+
+Install once from a trusted checkout. Keep the launcher and its Python
+environment outside every writable bind, including the **parent** directory
+mounted by many DLS projects. Then launch from the project directory.
 
 ```sh
-uv run --project /path/to/t3-sandbox t3-sandbox
+uv tool install /trusted/t3-sandbox
+cd /path/to/project
+t3-sandbox
 ```
 
 Review the devcontainer, especially host commands, mounts and builds, before
@@ -23,10 +33,10 @@ In a trusted Git checkout, image mode requires
 hidden worktrees and can increase disk usage. See “Launcher image” in
 `docs/index.md` for build instructions and garbage collection precautions.
 
-**The shell is outside the jail.** Anything you run there, including code an
-agent changed, has the container's rights. The installed `claude`, `codex`,
-`pi` and `t3` commands run jailed. In the shell, run `t3` to start T3 Code
-in the background. Pair in the confined window using the terminal code.
+**The root shell and automatic lifecycle hooks are outside the jail.**
+Anything you run there, including code an agent changed, has the container's
+rights. The installed `claude`, `codex`, `pi` and `t3` commands run jailed.
+In the shell, run `t3` to start T3 Code in the background. Pair in the confined window using the terminal code.
 Keep the code and the container's `/run/user/t3-sandbox/t3.log` private.
 Claude, Codex and Pi share the T3 jail and can access each other's settings
 and logins. You may need to enable Pi in T3 Code's settings too.
@@ -57,7 +67,9 @@ Use `window --image` and `clean --image` after an image fallback. Without
 
 Close all project shells before recreating or cleaning. Both operations lose
 manual installs. The window checks that the project container owns the port.
-Clicked web links may open in your usual browser, so check where they lead.
+**Any genuine click**, even on an unrelated control, can let the page open
+an address of its choice in your usual browser with your network access
+and logins.
 
 The window and tests come from [claude-sandbox](https://github.com/DiamondLightSource/claude-sandbox)
 under Apache-2.0. You don't need that package on the host.

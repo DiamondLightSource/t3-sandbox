@@ -1,6 +1,8 @@
 ```{include} ../README.md
 ```
 
+Read the [threat model](threat-model.md) before approving a project.
+
 ## Launcher image
 
 Build from a trusted checkout containing the runtime Dockerfile from #7.
@@ -11,7 +13,7 @@ image settings for this mode.
 podman build --ignorefile Dockerfile.dockerignore --target runtime -t localhost/t3-sandbox:test .
 image=$(podman image inspect --format '{{.Id}}' localhost/t3-sandbox:test)
 cd /path/to/project
-uv run --project /path/to/t3-sandbox t3-sandbox --image --local-image "$image"
+t3-sandbox --image --local-image "$image"
 ```
 
 Omit `--image` to try the project first. Answering no, a missing configuration
@@ -65,8 +67,8 @@ For a linked checkout, the launcher verifies absolute Git pointers in both
 directions and checks the host worktree list. Each launch asks before sharing
 the common `.git` directory and binding back just this checkout's registration.
 **Agents can change shared hooks, refs, Git configuration and the main index.**
-Host Git commands can later run those hooks. Use a standalone clone if
-you cannot grant that access.
+A standalone clone limits the impact to its own Git metadata. In either
+case host Git and IDEs can execute commands configured by agents.
 
 Do not move or replace checkouts or Git metadata while containers use
 them. If you initialise Git in a running non-Git folder, set the retention
@@ -116,13 +118,15 @@ The browser has its own network namespace. It can reach the local T3 Code
 server through a relay. If the listening socket changes, the relay stops.
 The window refuses downloads and external protocol handlers.
 
-Each user click can pass at most one HTTP or HTTPS address to the desktop
-browser. That browser has your usual network access and logins. If no
+Any trusted click can pass at most one page-selected HTTP or HTTPS address
+to the desktop browser, even if the control looks unrelated to navigation.
+That browser has your usual network access and logins. If no
 opener is available, copy the address and check it before opening it.
 
 ```{toctree}
 :hidden:
 
+threat-model
 migration
 image
 contributing
