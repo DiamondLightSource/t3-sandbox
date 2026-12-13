@@ -18,12 +18,12 @@ environment outside every writable bind, including the **parent** directory
 mounted by many DLS projects. Then launch from the project directory.
 
 ```sh
-uv tool install /trusted/t3-sandbox
+uv tool install --link-mode=copy /trusted/t3-sandbox
 cd /path/to/project
 t3-sandbox
 ```
 
-After reviewing an update, run `uv tool install --reinstall /trusted/t3-sandbox`.
+After reviewing an update, repeat the install command with `--reinstall`.
 This installs from the package metadata without enforcing the development lockfile.
 
 Review the devcontainer, especially host commands, mounts and builds, before

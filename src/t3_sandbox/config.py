@@ -125,6 +125,17 @@ def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
     # Fallback would silently drop project restrictions such as NO_FORGE.
     # Check before even an unrelated unsupported option can select an image.
     check_environment(config)
+    # This only blocks fallback. The runArgs allowlist still governs execution.
+    args = config.get("runArgs", [])
+    if isinstance(args, list) and any(
+        isinstance(arg, str)
+        and ("CLAUDE_SANDBOX_" in arg or "IS_SANDBOX" in arg or "--env-file" in arg)
+        for arg in cast(list[object], args)
+    ):
+        raise RefusalError(
+            "Jail setting or environment file in runArgs. "
+            "Check the project's restrictions before choosing an image"
+        )
     try:
         plan = prepare(project, file, config)
     except LaunchInterruptedError:

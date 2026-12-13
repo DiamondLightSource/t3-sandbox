@@ -19,8 +19,10 @@ t3-sandbox --image --local-image "$image"
 Omit `--image` to try the project first. Answering no, a missing configuration
 or an unsupported project option selects the image. Invalid environment
 settings, engine endpoints and reserved jail variables (`CLAUDE_SANDBOX_*`,
-`IS_SANDBOX`, `IS_SANDBOX_AGENT`) stop discovery. Image mode ignores project
-restrictions, including `CLAUDE_SANDBOX_NO_FORGE`.
+`IS_SANDBOX`, `IS_SANDBOX_AGENT`) stop discovery. The same applies to
+`runArgs` mentioning a reserved variable or `--env-file`. Discovery cannot
+check policies inside Dockerfiles, Compose services or images it skips.
+Image mode ignores project restrictions, including `CLAUDE_SANDBOX_NO_FORGE`.
 
 To keep the jail from mounting the usual GitHub and GitLab credential
 directories, put `no-forge` on its own line in the trusted container

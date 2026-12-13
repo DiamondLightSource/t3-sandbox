@@ -700,3 +700,21 @@ def test_no_fallback_dropping_jail_policy(project: Path, privileged: bool) -> No
     assert "no-forge" in str(error.value)
     assert not isinstance(error.value, UnsupportedError)
     assert "sensitive" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["-e", "CLAUDE_SANDBOX_NO_FORGE=1"],
+        ["--env=CLAUDE_SANDBOX_NO_FORGE=1"],
+        ["-eIS_SANDBOX_AGENT=sensitive"],
+        ["--env-file=sensitive"],
+    ],
+)
+def test_no_fallback_for_run_args_policy(project: Path, args: list[str]) -> None:
+    config = {"image": "example", "runArgs": ["--privileged", *args]}
+    output = json.dumps({"configuration": config})
+    with pytest.raises(RefusalError, match="runArgs") as error:
+        read_config(project, [sys.executable, "-c", f"print({output!r})"])
+    assert not isinstance(error.value, UnsupportedError)
+    assert "sensitive" not in str(error.value)
