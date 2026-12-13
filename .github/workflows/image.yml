@@ -48,12 +48,30 @@ jobs:
   publish:
     needs: build
     if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && github.repository == 'DiamondLightSource/t3-sandbox'
+    concurrency: image-release-${{ github.ref_name }}
     environment: image-release
+    defaults:
+      run:
+        shell: bash
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: read
       packages: write
     steps:
+      - name: Require reviewer protection, tag-only deployment and approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          env_path="repos/$GITHUB_REPOSITORY/environments/image-release"
+          gh api "$env_path" | jq -e '
+            .deployment_branch_policy.custom_branch_policies == true and
+            any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length) > 0)'
+          gh api "$env_path/deployment-branch-policies?per_page=100" | jq -e '
+            .total_count > 0 and .total_count == (.branch_policies | length) and
+            all(.branch_policies[]; .type == "tag")'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" | jq -e '
+            any(.[]; .state == "approved" and any(.environments[]; .name == "image-release"))'
       - name: Require a published versioned release at the tested commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,4 +95,17 @@ jobs:
           podman manifest inspect localhost/release |
             jq -e '[.manifests[].platform.architecture] | sort == ["amd64", "arm64"]'
           echo "$GH_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          podman manifest push --all localhost/release "docker://ghcr.io/diamondlightsource/t3-sandbox:$GITHUB_REF_NAME"
+          repo=diamondlightsource/t3-sandbox
+          token=$(curl -fsS -u "$GITHUB_ACTOR:$GH_TOKEN" \
+            "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull,push" |
+            jq -er '.token | select(type == "string" and length > 0)')
+          echo "::add-mask::$token"
+          status=$(curl -sS -o "$RUNNER_TEMP/manifest.json" -w '%{http_code}' \
+            -H "Authorization: Bearer $token" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+            "https://ghcr.io/v2/$repo/manifests/$GITHUB_REF_NAME")
+          if [[ $status != 404 ]] || ! jq -e '[.errors[].code] == ["MANIFEST_UNKNOWN"]' "$RUNNER_TEMP/manifest.json"; then
+            echo "Refusing to publish $GITHUB_REF_NAME: tag exists or absence unconfirmed (HTTP $status)" >&2
+            exit 1
+          fi
+          podman manifest push --all localhost/release "docker://ghcr.io/$repo:$GITHUB_REF_NAME"

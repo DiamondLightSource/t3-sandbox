@@ -15,6 +15,7 @@ RUN echo "claude-sandbox==${CLAUDE_SANDBOX_VERSION} --hash=sha256:87056f53a327b1
     && cd /usr/libexec/claude-sandbox \
     && test -x claude && test -x codex-dist/bin/codex && test -x pi-dist/pi \
     && test -x t3-dist/t3 && test "$(cat t3-dist/.sandbox-version)" = "$T3_VERSION" \
+    && apt-get install -y --no-install-recommends tini && test -x /usr/bin/tini \
     && apt-get dist-clean
 
 # Preserve the sandbox shims' precedence over writable project commands.
@@ -24,5 +25,5 @@ ENV UV_CACHE_DIR=/cache/uv \
     PATH="${PATH}:/cache/venv/bin"
 
 COPY container/start.sh /usr/local/bin/t3-sandbox-start
-ENTRYPOINT ["/bin/bash", "/usr/local/bin/t3-sandbox-start"]
+ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/bin/bash", "/usr/local/bin/t3-sandbox-start"]
 CMD ["sleep", "infinity"]

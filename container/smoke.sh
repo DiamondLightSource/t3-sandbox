@@ -16,9 +16,11 @@ run_image() {
 
 # shellcheck disable=SC2016  # Expanded inside the container.
 run_image '
+    fail() { echo "Image smoke failed: $*" >&2; exit 1; }
     test "$PWD" = "$EXPECTED_DIR"
-    test "$(cat /usr/libexec/claude-sandbox/version)" = 5.4.0b4
-    test "$(cat /usr/libexec/claude-sandbox/t3-dist/.sandbox-version)" = 0.1.16
+    test "$(cat /proc/1/comm)" = tini || fail "expected tini as PID 1"
+    test "$(cat /usr/libexec/claude-sandbox/version)" = 5.4.0b4 || fail "expected claude-sandbox 5.4.0b4"
+    test "$(cat /usr/libexec/claude-sandbox/t3-dist/.sandbox-version)" = 0.1.16 || fail "expected T3 0.1.16"
     test "$HOME/.claude.json" -ef /user-terminal-config/.claude.json
     jq -e "type == \"object\"" "$HOME/.claude.json" >/dev/null
     for dir in .claude .codex .pi; do
@@ -32,23 +34,30 @@ run_image '
     git config --global user.email image@example.invalid
     for agent in claude codex pi t3; do
         echo "Checking $agent"
-        test "$(command -v "$agent")" = "/usr/local/bin/$agent"
+        test "$(command -v "$agent")" = "/usr/local/bin/$agent" || fail "$agent shim missing or shadowed"
         if [[ $agent != t3 ]]; then
-            timeout 60 "$agent" --version > /tmp/version 2>&1
-            grep -Eq "[0-9]+[.][0-9]+" /tmp/version
+            timeout 60 "$agent" --version > /tmp/version 2>&1 ||
+                fail "$agent --version exited $? (124 means timeout)"
+            grep -Eq "[0-9]+[.][0-9]+" /tmp/version || fail "$agent returned no version"
         fi
-        timeout 120 claude-sandbox verify --agent "$agent" > /tmp/check 2>&1
-        grep -q "Summary: 27 PASS / 0 FAIL" /tmp/check
-        if grep -Eq "not tried|jail not active" /tmp/check; then exit 1; fi
+        status=0
+        timeout 120 claude-sandbox verify --agent "$agent" > /tmp/check 2>&1 || status=$?
+        if (( status )) || ! grep -q "Summary: 27 PASS / 0 FAIL" /tmp/check ||
+            grep -Eq "not tried|jail not active" /tmp/check; then
+            # Only print check identifiers. Details may contain private data.
+            grep -E "not tried|jail not active|\[FAIL\]" /tmp/check |
+                grep -Eo "^ +\[(FAIL|PASS)\] [0-9]{2}" >&2 || true
+            fail "$agent verification exited $status (124 means timeout), expected 27 passes with active network checks"
+        fi
         echo "$agent passed all 27 checks"
     done
 
     # Keep stdin open. Pairing output must never reach the CI log.
-    if curl -s --max-time 1 http://127.0.0.1:3775/ >/dev/null; then exit 1; fi
+    if curl -s --max-time 1 http://127.0.0.1:3775/ >/dev/null; then fail "port 3775 already in use"; fi
     sleep 90 | t3 --port 3775 >/tmp/server 2>&1 &
     server=$!
     for _ in {1..60}; do
-        kill -0 "$server"
+        kill -0 "$server" || fail "T3 stopped before serving its page"
         if curl -fs --max-time 2 http://127.0.0.1:3775/ | grep -qi "<html"; then
             exit 0
         fi
