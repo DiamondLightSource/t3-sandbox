@@ -67,21 +67,34 @@ volume and move the link aside without following it, then restart.
 
 ## Release
 
-Before first use, configure `image-release` with required reviewers and select
-deployment rules for version **tags only**, for example `*.*.*`. Dispatch
-**Default image** on a published release with
-`gh workflow run image.yml --ref 0.1.0`, substituting the release tag.
+1. The repository owner enables Pages from the root of `gh-pages` and
+   protects the `image-release` environment with required reviewers and
+   **tag-only** deployment rules matching `image-*`. Protect release tags.
+2. Tag the reviewed commit `image-0.1.0b1`. Wait for CI and the published
+   GitHub prerelease with `docs.zip`. This tag never publishes to PyPI.
+   Run `gh workflow run image.yml --ref image-0.1.0b1` and approve the
+   deployment after both native builds and tests pass.
+3. Make the GHCR package public and verify anonymous access, both platforms
+   and the index digest before pinning it in the launcher.
 
-After both native jobs pass, the workflow checks the protection rules, run
-approval and release commit. It serializes publication per tag and pushes
-the tested archives to `ghcr.io/diamondlightsource/t3-sandbox:<tag>` only
-when authenticated GHCR reports a missing manifest or repository. An existing
-tag or inconclusive lookup blocks publication. Keep other writers off this package.
-The registry check and push are separate operations. PR, main and ordinary
-tag pushes cannot publish. There is no floating image tag.
+```sh
+image=ghcr.io/diamondlightsource/t3-sandbox:image-0.1.0b1
+skopeo inspect --no-creds --raw "docker://$image" > index.json &&
+  jq -e '[.manifests[].platform.architecture] | sort == ["amd64","arm64"]' index.json &&
+  skopeo manifest-digest index.json
+podman pull "$image"
+```
 
-Before pinning the release in the launcher, verify public access with
-`skopeo inspect --no-creds docker://ghcr.io/diamondlightsource/t3-sandbox:0.1.0`
-using the actual tag. A successful authenticated push does not confirm an
-anonymous pull. If the package is private, its owner must make it public
-and repeat the check.
+Only manual dispatch on a published image tag can push. The workflow checks
+approval, environment protections and the release commit, then publishes
+the tested archives under that same tag. An existing tag or inconclusive
+registry lookup blocks publication. Keep other writers off this package
+because the check and push are separate.
+
+After the digest pin is reviewed and merged, the owner sets up the `release`
+environment with reviewers and numeric tag rules, and a pending PyPI trusted
+publisher for `t3-sandbox` (owner `DiamondLightSource`, repository `t3-sandbox`,
+workflow `ci.yml`, environment `release`). Tag that commit `0.1.0b1`, approve
+the Python deployment and verify the wheel and sdist on PyPI and the GitHub
+prerelease. Check the installed command with
+`uvx --from t3-sandbox==0.1.0b1 t3-sandbox --help`.

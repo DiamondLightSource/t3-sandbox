@@ -13,14 +13,14 @@ from .worktrees import linked_admin, private_registry
 def local_image(value: str | None) -> str:
     if not value:
         raise RefusalError(
-            "No released image digest yet. Build the trusted #7 runtime image "
+            "No image digest pinned yet. Pull or build a trusted runtime image "
             "and pass --local-image with its full Podman image ID."
         )
     image = value.removeprefix("sha256:")
     if not re.fullmatch("[0-9a-f]{64}", image):
         raise RefusalError("Use a full local Podman image ID, not a tag")
     if podman("image", "exists", image, optional=True) is None:
-        raise RefusalError("Trusted image missing. Build it locally first")
+        raise RefusalError("Trusted image missing. Pull or build it first")
     return image
 
 

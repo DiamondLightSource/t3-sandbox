@@ -4,10 +4,15 @@ from importlib.metadata import version as distribution_version
 from os import environ
 
 project = "t3-sandbox"
-release = distribution_version(project)
 
 # Match the directory published by the Pages workflow, including tag prefixes.
-version = environ.get("GITHUB_REF_NAME", "main")
+ref = environ.get("GITHUB_REF_NAME", "main")
+version = ref.removeprefix("image-")
+release = (
+    version
+    if environ.get("GITHUB_REF_TYPE") == "tag"
+    else distribution_version(project)
+)
 
 extensions = ["sphinx_copybutton", "myst_parser"]
 nitpicky = True
@@ -29,7 +34,7 @@ html_theme_options = {
     "github_url": f"https://github.com/{github_user}/{github_repo}",
     "switcher": {
         "json_url": switcher_json,
-        "version_match": version,
+        "version_match": ref,
     },
     "check_switcher": False,
     "navbar_end": ["theme-switcher", "icon-links", "version-switcher"],
@@ -40,7 +45,7 @@ html_theme_options = {
 html_context = {
     "github_user": github_user,
     "github_repo": github_repo,
-    "github_version": version,
+    "github_version": ref,
     "doc_path": "docs",
 }
 

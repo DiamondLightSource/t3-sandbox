@@ -46,10 +46,10 @@ jobs:
           image_id=$(podman image inspect --format '{{.Id}}' "$IMAGE")
           T3_TEST_IMAGE_ID="$image_id" uv run --locked pytest tests/image_host.py
       - name: Save tested image for release
-        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag'
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && startsWith(github.ref_name, 'image-')
         run: podman save -o image.tar "$IMAGE"
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag'
+        if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && startsWith(github.ref_name, 'image-')
         with:
           name: image-${{ matrix.arch }}
           path: image.tar
@@ -57,7 +57,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && github.repository == 'DiamondLightSource/t3-sandbox'
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && startsWith(github.ref_name, 'image-') && github.repository == 'DiamondLightSource/t3-sandbox'
     concurrency: image-release-${{ github.ref_name }}
     environment: image-release
     defaults:
@@ -86,8 +86,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" | jq -e '.draft == false'
+          [[ "$GITHUB_REF_NAME" =~ ^image-[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" | jq -e --arg tag "$GITHUB_REF_NAME" '.draft == false and .tag_name == $tag'
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
       - uses: actions/download-artifact@v8
         with:

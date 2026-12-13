@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77.0.3", "setuptools_scm[toml]>=8"]
+requires = ["setuptools>=77.0.3", "setuptools_scm[toml]>=10"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -11,7 +11,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
 ]
-description = "Project devcontainers and a confined browser window for T3 Code on Linux"
+description = "Run T3 Code in a project devcontainer or dedicated image with a confined browser on Linux"
 dependencies = [
     "nodejs-wheel-binaries==24.19.0",
 ]
@@ -55,6 +55,10 @@ required-version = ">=0.13.5"
 
 [tool.setuptools_scm]
 version_file = "src/t3_sandbox/_version.py"
+
+[tool.setuptools_scm.scm.git]
+# Image releases have their own tags and must not advance the Python version.
+describe_command = "git describe --dirty --tags --long --match [0-9]*"
 
 [tool.pyright]
 typeCheckingMode = "strict"
