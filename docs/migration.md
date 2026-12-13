@@ -1,5 +1,10 @@
 # Migrate a T3 project from claude-sandbox
 
+**Wait until you have a working launcher and can verify its target volume
+and workspace paths before startup.** If your version cannot show the plan,
+stop here. This procedure has only been tested with simulated volumes.
+Real Podman ownership and T3 thread recovery still need a host rehearsal.
+
 Migration is optional. Start fresh if you don't need the old state. Otherwise,
 keep the old launcher and volume for recovery and rehearse the whole procedure
 on a disposable project on your host first. **Do not launch the target before
@@ -9,8 +14,9 @@ copying.** Startup can create the volume and block migration.
 
 Use the original host account and engine. Record the exact host checkout,
 container project folder, T3 version and actual server port from the old
-launch (both launchers default to 3773 and accept `--port`). Set `old_container`
-to the old container name and check the mounts privately.
+launch (both launchers default to 3773 and accept `--port`). Find the old container
+with `podman ps -a --filter volume=NAME` using the old volume name.
+Set `old_container` to its ID and check the mounts privately.
 
 ```sh
 podman inspect --format '{{range .Mounts}}{{println .Type .Name .Source .Destination}}{{end}}' "$old_container"
@@ -18,7 +24,8 @@ podman inspect --format '{{range .Mounts}}{{println .Type .Name .Source .Destina
 
 Match the workspace bind and the named volume at `/root/.t3` against these
 mappings. If the container is gone or you cannot verify the mapping,
-keep the volume and stop.
+keep the volume and stop. This includes volumes left after
+`claude-sandbox clean`.
 
 - **claude-sandbox t3 beta** uses `claude-sandbox-<slug>-<cksum>-t3`.
   Check volume label `io.diamondlightsource.claude-sandbox.t3-project`
@@ -77,7 +84,7 @@ custom mounts or uncertain identity. Never fix this with recursive chown.
    `podman ps --filter volume=NAME` for each volume and prevent restarts.
 2. Back up the checkout and common Git directory privately, including
    registrations and local files. Reserve space for two volume copies.
-3. From the verified host project directory, set `source_volume` to the
+3. In Bash, from the verified host project directory, set `source_volume` to the
    confirmed old name, `planned_volume` to the independently approved target
    name and `backup_dir` to an absolute private directory outside all project
    mounts. Run this subshell only if you want the copy. A pre-existing target,
@@ -95,6 +102,8 @@ custom mounts or uncertain identity. Never fix this with recursive chown.
   mount='{{range .Mounts}}{{if eq .Destination "/root/.t3"}}{{.Name}}{{end}}{{end}}'
   old=$(podman container inspect --format "$mount" "${old_container:?}")
   test "$old" = "$source_volume"
+  running=$(podman ps -q --filter "volume=$source_volume")
+  test -z "$running"
   src=$(podman volume inspect --format '{{.Mountpoint}}' "$source_volume")
   test -n "$src"
   backup=$(mktemp -d "$backup_dir/t3.XXXXXXXX")
@@ -102,25 +111,24 @@ custom mounts or uncertain identity. Never fix this with recursive chown.
   podman unshare tar -C "$src" --numeric-owner -cf - . > "$backup/state.tar"
   podman unshare tar -C "$src" --numeric-owner -df - < "$backup/state.tar"
 
-  # No --ignore: creation must fail if the name is taken.
   podman volume create "$target"
   dst=$(podman volume inspect --format '{{.Mountpoint}}' "$target")
   test -n "$dst"
   test "$dst" != "$src"
   first=$(podman unshare find "$dst" -mindepth 1 -print -quit)
   test -z "$first"
-  # tar -k leaves the existing volume root's mode untouched.
   mode=$(podman unshare stat -c %a "$src")
   podman unshare chmod "$mode" "$dst"
   podman unshare tar -C "$dst" --numeric-owner --same-owner -xpkf - < "$backup/state.tar"
   podman unshare tar -C "$dst" --numeric-owner -df - < "$backup/state.tar"
+  echo "Copy verified"
 )
 ```
 
 Check ownership and modes again before startup. The archive may contain
 credentials. Keep it private and never extract an untrusted archive.
 
-**On any error, do not launch the target.** To retry, first confirm that
+**Do not launch the target unless the block finishes with `Copy verified`.** To retry, first confirm that
 this attempt successfully created the failed volume. Match its name,
 creation time and mountpoint with `podman volume inspect`. Verify that no
 process uses it and `podman ps -a --filter volume=NAME` lists no containers.
