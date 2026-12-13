@@ -38,7 +38,10 @@ keep the volume and stop. This includes volumes left after
   folder reported by the devcontainer. The prototype's approval directory
   does not contain the threads.
 - **Current project devcontainer plan** uses `t3-sandbox-<full SHA-256>`
-  of the resolved host path bytes. The default bind is at
+  of the resolved host path bytes. New containers use the label
+  `io.diamondlightsource.t3-sandbox.launcher-project`. Close prototype
+  sessions before launching. The launcher ignores prototype containers
+  and leaves their data in place. The default bind is at
   `/workspaces/<basename>`. Check the approved `workspaceMount` and
   `workspaceFolder`, including any project subfolder. Don't infer an image
   mode volume from this rule.

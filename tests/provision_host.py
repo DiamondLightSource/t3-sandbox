@@ -130,6 +130,9 @@ def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
      "remoteEnv":{"PROJECT":"${localWorkspaceFolderBasename}"},
      "postAttachCommand":"touch attached && sleep 240"}"""
     volume = f"t3-sandbox-{project_key(project)}"
+    prototype_volume = f"t3-sandbox-project-{project_key(project)[:12]}"
+    prototype_label = f"io.diamondlightsource.t3-sandbox.project={project}"
+    prototype = None
     cid = None
     try:
         # A non-root image must be refused before either entrypoint or hook.
@@ -145,6 +148,21 @@ def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         with pytest.raises(RefusalError, match="must run as root"):
             container.provision(project)
         assert not (project / "ran").exists()
+        prototype = engine.container_id(
+            engine.podman(
+                "create",
+                "--label",
+                prototype_label,
+                "--volume",
+                f"{prototype_volume}:/root/.t3",
+                "docker.io/library/debian:trixie-slim",
+                "sleep",
+                "infinity",
+            )
+        )
+        lookup = ("ps", "-aq", "--no-trunc", "--filter", f"label={prototype_label}")
+        started = ("inspect", "--format", "{{.State.StartedAt}}", prototype)
+        before = engine.podman(*started)
         config.write_text(original)
         first = container.provision(project)
         cid = first.id
@@ -170,6 +188,7 @@ def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
             "exec", "-w", first.workspace, cid, "t3", "policy", "show", timeout=90
         )
         assert container.provision(project) == first
+        assert engine.podman(*lookup) == prototype
         engine.podman("exec", cid, "rm", "/started")
         engine.podman("stop", "-t", "2", cid)
         assert container.provision(project) == first
@@ -180,7 +199,19 @@ def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
             engine.podman("exec", cid, "cat", "/root/.t3/creates") == "created\ncreated"
         )
         assert config.read_text() == original
+        record = (
+            Path.home()
+            / ".local/state/t3-sandbox/approvals"
+            / (project_key(project) + ".container")
+        )
+        assert cli.clean(project, record, False) == 0
+        cid = None
+        assert engine.podman(*started) == before
+        assert engine.podman(*lookup) == prototype
     finally:
+        if prototype:
+            engine.podman("rm", "-f", prototype)
+            engine.podman("volume", "rm", prototype_volume)
         if cid:
             subprocess.run(["podman", "rm", "-f", cid], timeout=30, capture_output=True)
         subprocess.run(

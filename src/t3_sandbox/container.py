@@ -317,6 +317,14 @@ def _launch(
         "ps", "-aq", "--no-trunc", "--filter", f"label={LABEL}={plan.identity}"
     )
     cid = container_id(existing) if existing else None
+    record = folder.parent / (project_key(project, plan.image) + ".container")
+    if not cid and record.is_file():
+        previous = container_id(record.read_text().partition("\n")[0])
+        if podman("container", "exists", previous, optional=True) is not None:
+            raise RefusalError(
+                f"Recorded container {previous} has a different project label. "
+                f"Check podman container inspect {previous} before retrying."
+            )
     building = (not cid or recreate) and any(
         plan.override.get(k) for k in ("dockerFile", "build", "features")
     )
@@ -336,7 +344,6 @@ def _launch(
         raise RefusalError("Devcontainer changed during launch")
     login = next(m["source"] for m in plan.mounts if m["target"] == LOGIN)
     Path(login).mkdir(mode=0o700, parents=True, exist_ok=True)
-    record = folder.parent / (project_key(project, plan.image) + ".container")
     stopped = False
     if cid:
         data = inspect(cid, plan.identity)

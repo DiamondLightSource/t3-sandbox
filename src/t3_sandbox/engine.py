@@ -13,7 +13,8 @@ from pathlib import Path
 from .config import Config, Plan, RefusalError
 from .inspection import check_inspection
 
-LABEL = "io.diamondlightsource.t3-sandbox.project"
+# The prototype still searches for t3-sandbox.project by absolute path.
+LABEL = "io.diamondlightsource.t3-sandbox.launcher-project"
 RUN = ["run", "--sig-proxy=false", "-a", "STDOUT", "-a", "STDERR"]
 
 

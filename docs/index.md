@@ -220,6 +220,9 @@ CLI workflow and recreate to apply changes. Provisioning never writes the lock.
 Startup times out after 20 minutes by default. Installation has a separate
 15-minute limit. Errors identify the stage and hide potentially sensitive
 command output. Hangup and termination interrupt startup and trigger cleanup.
-If an unrecognised container blocks startup, inspect the reported ID locally
-with `podman container inspect ID`. Verify its project label and mounts before
-removing it manually. Keep the inspection output private.
+If a container blocks startup, check `podman container inspect ID` privately.
+An earlier packaged release may have used the prototype label. Verify the
+project bind and full-hash T3 volume against [the volume mappings](migration.md)
+before removing a confirmed old packaged container with `podman rm ID`.
+Close its sessions and save manual installs first. Keep the volume and any
+prototype container.

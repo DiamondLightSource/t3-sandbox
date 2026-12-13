@@ -212,7 +212,7 @@ def test_failed_launch(
             assert (folder / "checked").read_text() == CID
         raise RefusalError("failed")
 
-    if existing != "foreign":
+    if existing in ("running", "stopped"):
         (tmp_path / (project_key(plan.project) + ".container")).write_text(
             f"{CID}\n{container._reuse_key(plan)}"
         )
@@ -239,6 +239,23 @@ def test_failed_launch(
         "new": [("rm", "-f", "-t", "5", CID)],
         "stopped": [("stop", "-t", "5", CID)],
     }.get(existing, [])
+
+
+@pytest.mark.parametrize("present", [True, False])
+def test_previous_label(
+    plan: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, present: bool
+) -> None:
+    record = tmp_path / (project_key(plan.project) + ".container")
+    record.write_text(f"{CID}\n{container._reuse_key(plan)}")
+    podman = Mock(side_effect=["", "" if present else None])
+    monkeypatch.setattr(container, "podman", podman)
+    monkeypatch.setattr(container, "_up", Mock(side_effect=RefusalError("creating")))
+    with pytest.raises(
+        RefusalError, match="different project label" if present else "creating"
+    ):
+        container._launch(plan, [], tmp_path / "private", True, 10)
+    assert podman.call_args_list[0].args[-1] == f"label={engine.LABEL}={plan.project}"
+    podman.assert_called_with("container", "exists", CID, optional=True)
 
 
 def test_install_rechecks_preserved_binary(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -518,6 +535,10 @@ def test_skip_attach_and_frozen_lock(plan: Plan, tmp_path: Path) -> None:
 import sys
 assert "--skip-post-attach" in sys.argv and "--skip-post-create" not in sys.argv
 assert "--frozen-lockfile" in sys.argv
+assert sys.argv[sys.argv.index("--id-label")+1] == (
+    "io.diamondlightsource.t3-sandbox.launcher-project="
+    + sys.argv[sys.argv.index("--workspace-folder")+1]
+)
 print('{"outcome":"error","message":"Lockfile does not match. sensitive"}')
 sys.exit(1)
 """
@@ -595,6 +616,12 @@ def test_inspect_requires_identity(plan: Plan, monkeypatch: pytest.MonkeyPatch) 
     podman = Mock(return_value=json.dumps([data]))
     monkeypatch.setattr(engine, "podman", podman)
     assert engine.inspect(CID, plan.project) == data
+    podman.return_value = json.dumps([data]).replace(
+        engine.LABEL, "io.diamondlightsource.t3-sandbox.project"
+    )
+    with pytest.raises(RefusalError, match="identity"):
+        engine.inspect(CID, plan.project)
+    podman.return_value = json.dumps([data])
     with pytest.raises(RefusalError, match="identity"):
         engine.inspect(CID, plan.project.parent)
     with pytest.raises(RefusalError, match="full Podman"):
