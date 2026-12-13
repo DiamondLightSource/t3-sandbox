@@ -204,6 +204,27 @@ def test_a_frame_of_its_own_only_reports_clicks() -> None:
     assert b.shown == [DOCS]
 
 
+def test_dedicated_workers_are_only_resumed() -> None:
+    b = Browser().t3()
+    frame = {"targetId": "inside", "type": "iframe"}
+    b.event("Target.attachedToTarget", "s-main", sessionId="s-i", targetInfo=frame)
+    root, page, iframe = b.told("Target.setAutoAttach")
+    assert root["params"]["filter"] == [{"type": "page"}]
+    for parent in (page, iframe):
+        assert parent["params"]["waitForDebuggerOnStart"] is True
+        assert parent["params"]["filter"] == [{"type": "iframe"}, {"type": "worker"}]
+        session = parent["sessionId"] + "-worker"
+        worker = {"targetId": session, "type": "worker"}
+        b.event(
+            "Target.attachedToTarget",
+            parent["sessionId"],
+            sessionId=session,
+            targetInfo=worker,
+        )
+        (resume,) = [m for m in b.sent if m.get("sessionId") == session]
+        assert resume["method"] == "Runtime.runIfWaitingForDebugger"
+
+
 def test_a_window_opened_for_a_link_is_closed() -> None:
     b = Browser().t3()
     b.attach("popup")
