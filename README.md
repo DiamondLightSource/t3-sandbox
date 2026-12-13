@@ -4,7 +4,7 @@ An unofficial beta project for running [T3 Code](https://github.com/pingdotgg/t3
 in a project's devcontainer. It is independent of T3 Code's authors.
 
 So far this package provides the Linux browser window and link handling.
-The default image is under development and unpublished. The window uses rootless Podman
+There is no launcher or container image yet. The window uses rootless Podman
 to isolate Chrome, Chromium or Edge on a network with only a relay to the
 local server. The current directory and port determine the browser profile.
 
