@@ -66,13 +66,15 @@ def prepare(container: Container, folder: Path, token: str) -> None:
         f'test "$(realpath -m {RUN})" = {RUN}; install -d -m 700 {RUN} {target}',
     )
     podman("cp", str(script), f"{cid}:{target}/helper")
+    podman("cp", str(script.with_name("preferences.py")), f"{cid}:{target}/prefs")
     podman("cp", str(attach), f"{cid}:{target}/attach")
     podman(
         "exec",
         cid,
         "sh",
         "-ec",
-        f"chmod 700 {target}/helper; mv {target}/helper {HELPER}",
+        f"mv -T {target}/prefs {RUN}/preferences.py; "
+        f"chmod 700 {target}/helper; mv -T {target}/helper {HELPER}",
     )
 
 

@@ -88,3 +88,47 @@ and logins.
 The window, its link handling and their tests are adapted from
 [claude-sandbox](https://github.com/DiamondLightSource/claude-sandbox)
 under Apache-2.0. You don't need that package on the host.
+
+## Share T3 preferences
+
+In the T3 window, check the appearance and theme you use. T3 Code 0.1.16
+keeps window choices in the browser. Enter them once in that project's
+**outer container shell**, for example for Dark and Ocean.
+
+```sh
+t3 preferences save dark ocean
+```
+
+Use `light`, `dark` or `system` and one of `t3-code` (stock), `t3-chat`,
+`grove`, `ocean`, `ember`, `iris` or a published theme ID from `t3 theme show`.
+Omit the theme to use the server's selection. If the server already has
+both defaults, just run `t3 preferences save`.
+
+The confined window blocks downloads. To use a theme exported elsewhere,
+put the trusted file in the project as `forest.json`, run
+`t3 theme set ./forest.json` in the outer shell, then `t3 preferences save dark`.
+The filename supplies the ID. Up to 32 published palettes transfer (hex
+or OKLCH colours). CSS themes are unsupported. Images, syntax highlighting
+and collection metadata stay behind.
+
+In another project or image shell, run `t3`. If its server is running,
+run `t3 stop` first. Each changed default applies once per browser profile.
+Later window changes stay local until the corresponding default changes.
+Local edits take precedence until you save them. Once published, matching
+server defaults, palettes and shortcuts follow later saves from any workspace.
+Each save replaces the shared selection. Omitted defaults with no server
+selection are dropped from the snapshot.
+
+Only an explicit save replaces `~/.config/terminal-config/.t3/preferences.json`
+(`/user-terminal-config/.t3/preferences.json` inside the container).
+Other agents can change it. Invalid or busy preferences produce a warning
+and T3 still starts. Move the file aside to stop updates. Private copies remain.
+
+Sharing includes simple shortcuts for toggling the sidebar, terminal, panels
+and diff, and choosing themes. Use F1–F12 or lowercase `mod`, `ctrl`, `alt`,
+`shift` or `meta` modifiers plus a letter or digit, e.g. `mod+alt+q`.
+Only unconditional, `terminalFocus`, `!terminalFocus` and `false` rules
+transfer. Conflicts with local or stock shortcuts are skipped with a warning.
+
+Browser-only palettes, separate light/dark themes, fonts, contrast, chat
+width, diff colours, custom commands, logins and workspace state stay local.

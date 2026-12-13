@@ -9,6 +9,10 @@ export CLAUDE_SANDBOX_T3_AGENTS="codex pi"
 user_path=$PATH
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
+preferences() {
+    /usr/libexec/claude-sandbox/venv/bin/python -IS "$run/preferences.py" "$@"
+}
+
 lock() {
     exec 9>"$run/lock" && flock -w 15 9 || exit 1
 }
@@ -50,6 +54,7 @@ start() {
             echo "Port $port is busy. Relaunch with another --port." >&2
             return 1
         fi
+        preferences apply || echo "Could not apply shared preferences. Starting T3 anyway." >&2
         rm -f "$log" || return 1
         (umask 077; : > "$log") || return 1
         # Keep stdin open independently of any one terminal. When the jailed
@@ -235,6 +240,11 @@ watch() {
 
 case ${1:-} in
     '') start ;;
+    preferences)
+        [[ $2 == save ]] || { echo "Usage: t3 preferences save [light|dark|system [theme-id]]" >&2; exit 2; }
+        lock
+        shift
+        preferences "$@" ;;
     stop) lock; if stop; then echo "T3 Code stopped."; else echo "T3 Code is not running."; fi ;;
     _watch) [[ $2 =~ ^[a-f0-9]{32}$ ]] && watch "$2" ;;
     _session) [[ $2 =~ ^[a-f0-9]{32}$ ]] && session "$2" "$3" "$4" "$5" ;;

@@ -68,6 +68,11 @@ automatic windows.
   and settings. Changes can reach host tools using the same files. Shared
   caches, volumes and parent binds also connect projects. Keep credentials
   narrowly scoped and revoke them after suspected exposure.
+- Other agents can edit `~/.config/terminal-config/.t3/preferences.json`.
+  Before starting T3, an isolated Python helper running as container root
+  outside the jail validates this untrusted file and copies allowed defaults
+  into the private T3 volume. Agents can still change the look and shortcuts.
+  Only `t3 preferences save` writes back through the helper.
 - A normal server stop removes the private pairing log. Crashes can leave
   it behind. Closing the window leaves the server running. `clean` removes
   the container but keeps threads, worktrees, caches, approvals, saved ports,
