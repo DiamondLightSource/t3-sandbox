@@ -59,10 +59,13 @@ to Ubuntu's interpreter because system commands precede the writable
 
 When launching from a non-Git parent of clones, the image’s uv wrapper
 selects a cached environment by Git common directory. Run `uv sync` and
-`uv run` from inside each clone. Worktrees of the same clone share it.
-For a single project the environment remains `/cache/venv`.
-The cache volume survives
-recreation, but downloaded interpreters live in the container. Startup may
+`uv run` from inside each clone. Worktrees of the same clone share it by
+default. Explicit project or active environments take precedence. Startup
+records this mode beside the uv binary because the jail clears the launch
+flag. For a single project the environment remains `/cache/venv`.
+
+The cache volume survives recreation, but downloaded interpreters live in
+the container. Startup may
 need to download them again. A change of interpreter, including fallback,
 replaces the cached venv and its packages. Run `uv sync` again afterwards.
 

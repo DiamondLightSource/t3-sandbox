@@ -161,6 +161,11 @@ def _children(project: Path) -> dict[Path, str]:
         common = child / ".git"
         if not common.is_symlink() and not common.exists():
             continue
+        if not common.is_symlink() and common.is_file():
+            raise RefusalError(
+                f"Git file at {ascii(str(common))}. Launch a linked checkout "
+                "separately or use a parent containing only ordinary clones."
+            )
         registry = common / "worktrees"
         config = common / "config"
         if (
@@ -180,7 +185,12 @@ def _children(project: Path) -> dict[Path, str]:
     return children
 
 
-def _setup_children(project: Path, children: dict[Path, str]) -> None:
+def setup_children(plan: Plan) -> None:
+    """Approve the whole writable parent before each creation or recreation."""
+    project = plan.project
+    children = _children(project)
+    if not children or set(children.values()) != _registry_names(plan):
+        raise RefusalError("Git repositories changed before approval")
     missing: set[Path] = set()
 
     def snapshot() -> list[tuple[int, int]]:
@@ -206,23 +216,22 @@ def _setup_children(project: Path, children: dict[Path, str]) -> None:
         else:
             _require_retention(common, None)
     locks = [c for c in children if not _anchored(c / "worktrees")]
-    if not missing and not locks:
-        return
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise RefusalError("Protecting child Git repositories requires a terminal")
     print(
-        f"Agents can edit all files, Git hooks and config under {ascii(str(project))}."
+        f"Share all of {ascii(str(project))} with every agent in one T3 server? "
+        "Agents can edit files, Git config and hooks later run on the host."
     )
     print(
-        "Protect private worktrees by creating .git/worktrees/.t3-sandbox/locked "
-        "and setting missing local gc.pruneExpire to never (uses more disk)."
+        "Create missing .git/worktrees/.t3-sandbox/locked files and set missing "
+        "local gc.pruneExpire to never to retain private work (uses more disk)."
     )
     for common in children:
         print(
             ascii(common.parent.name),
             "(set gc.pruneExpire)" if common in missing else "",
         )
-    if input("Apply these changes to trusted clones? [y/N] ").strip().lower() not in (
+    if input("Trust this parent and apply any changes? [y/N] ").strip().lower() not in (
         "y",
         "yes",
     ):
@@ -245,7 +254,6 @@ def private_registry(plan: Plan, admin: Path | None) -> Plan:
             plan.override["containerEnv"] = {"T3_SANDBOX_MULTI": "1"}
             for dot, name in children.items():
                 plan = _mount_registry(plan, dot, name, None)
-            _setup_children(plan.project, children)
         return plan
     _require_retention(common, admin)
     name = "t3-sandbox-git-" + project_key(plan.project, True)
@@ -271,13 +279,18 @@ def _mount_registry(plan: Plan, common: Path, name: str, admin: Path | None) -> 
     return replace(plan, mounts=(*plan.mounts, *extra))
 
 
+def _registry_names(plan: Plan) -> set[str]:
+    prefix = "t3-sandbox-git-" + project_key(plan.project, True)
+    return {m["source"] for m in plan.mounts if m["source"].startswith(prefix)}
+
+
 def check_registry(plan: Plan, binds: list[str]) -> None:
     admin = linked_admin(plan.project)
     common = admin.parent.parent if admin else plan.project / ".git"
     name = "t3-sandbox-git-" + project_key(plan.project, True)
     registries = {common: name} if common.is_dir() else _children(plan.project)
     targets = {m["target"]: m["source"] for m in plan.mounts}
-    if {v for v in targets.values() if v.startswith(name)} != set(registries.values()):
+    if _registry_names(plan) != set(registries.values()):
         raise RefusalError("Git repositories changed. Recreate the image container")
     for dot, volume in registries.items():
         _check_mount(dot / "worktrees", volume, targets, binds, admin)

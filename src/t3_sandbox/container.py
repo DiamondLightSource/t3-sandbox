@@ -30,6 +30,7 @@ from .engine import LABEL, adapter, container_id, inspect, podman, wait_ready
 from .image import image_plan
 from .inspection import check_inspection
 from .tools import devcontainer
+from .worktrees import setup_children
 
 SANDBOX = "5.4.0b4"
 T3 = "0.1.16"
@@ -40,6 +41,15 @@ test "$(cat t3-dist/.sandbox-version)" = {T3} &&
 test -x t3-dist/t3 && test -x t3-run && test -r /etc/t3code/policy.json &&
 command -v t3 && command -v claude-sandbox
 """
+
+
+def _image_ready(multi: bool) -> str:
+    if not multi:
+        return READY
+    return (
+        f"({READY}) && test -f /usr/local/libexec/t3-multi "
+        "&& test -x /usr/local/libexec/t3-uv"
+    )
 
 
 @dataclass(frozen=True)
@@ -353,14 +363,17 @@ def _launch(
                 f"podman container inspect {cid}. Only remove it manually after "
                 "confirming ownership, then retry."
             )
-        if recreate:
-            podman("rm", "-f", "-t", "5", cid)
-        else:
+        if not recreate:
             if record.read_text() != f"{cid}\n{reuse_key}":
                 raise RefusalError("Devcontainer changed. Recreate it to apply changes")
             check_inspection(plan, [data])
             stopped = not data["State"]["Running"]
             (folder / "checked").write_text(cid)
+    multi = plan.image and plan.override.get("containerEnv", {}).get("T3_SANDBOX_MULTI")
+    if multi and (not cid or recreate):
+        setup_children(plan)
+    if cid and recreate:
+        podman("rm", "-f", "-t", "5", cid)
     # Inspection or removing the old container can take several seconds.
     if fingerprint(plan) != digest:
         raise RefusalError("Devcontainer changed before startup. Review it again")
@@ -369,17 +382,12 @@ def _launch(
         check_inspection(plan, [inspect(container.id, plan.identity)])
         if plan.image:
             wait_ready(container.id)
-            ready = READY
-            if plan.override.get("containerEnv", {}).get("T3_SANDBOX_MULTI"):
-                ready += (
-                    'test "$T3_SANDBOX_MULTI" = 1 && test -x /usr/local/libexec/t3-uv'
-                )
             podman(
                 "exec",
                 container.id,
                 "sh",
                 "-ec",
-                ready,
+                _image_ready(bool(multi)),
                 action="Checking pinned image tools",
             )
         else:

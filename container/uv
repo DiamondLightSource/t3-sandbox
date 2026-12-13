@@ -1,16 +1,44 @@
 #!/bin/bash
 set -euo pipefail
 
-# Worktrees of a clone share its common directory, including under /root/.t3.
-if [[ ${T3_SANDBOX_MULTI:-} == 1 ]]; then
+# The jail clears the container environment but sees the read-only image tools.
+if [[ -f /usr/local/libexec/t3-multi ]]; then
+    require_cd() {
+        echo "t3-sandbox: cd into the repository before running uv (no --project or --directory)" >&2
+        exit 1
+    }
+    [[ -z ${UV_PROJECT:-} && -z ${UV_WORKING_DIR:-} ]] || require_cd
+    pip=false
+    for arg in "$@"; do
+        case "$arg" in
+            --) break ;;
+            --project|--project=*|--directory|--directory=*) require_cd ;;
+            pip) pip=true ;;
+        esac
+    done
+    # Worktrees of a clone share its common directory, including under /root/.t3.
     if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
         key=$(printf %s "$common" | sha256sum)
-        export UV_PROJECT_ENVIRONMENT="/cache/venv-${key%% *}"
-        if [[ -L $UV_PROJECT_ENVIRONMENT ]]; then
+        cache="/cache/venv-${key%% *}"
+        if [[ -L $cache ]]; then
             echo "t3-sandbox: unsafe repository environment path" >&2
             exit 1
         fi
-        unset VIRTUAL_ENV
+        # Preserve explicit worktree and tox environments. Discard inherited
+        # image defaults, including those from a sibling's nested uv run.
+        for var in UV_PROJECT_ENVIRONMENT VIRTUAL_ENV; do
+            if [[ ${!var:-} =~ ^/cache/venv(-[0-9a-f]{64})?$ ]]; then
+                unset "$var"
+            fi
+        done
+        export UV_PROJECT_ENVIRONMENT=${UV_PROJECT_ENVIRONMENT:-${VIRTUAL_ENV:-$cache}}
+        export VIRTUAL_ENV=${VIRTUAL_ENV:-$UV_PROJECT_ENVIRONMENT}
+    fi
+    # A missing VIRTUAL_ENV lets uv pip discover a host .venv instead.
+    # Require this interpreter unless explicitly overridden with --python.
+    if $pip; then
+        [[ -n ${VIRTUAL_ENV:-} ]] || require_cd
+        export UV_PYTHON="$VIRTUAL_ENV/bin/python"
     fi
 fi
 exec /usr/local/libexec/t3-uv "$@"

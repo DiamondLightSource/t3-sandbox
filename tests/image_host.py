@@ -179,8 +179,6 @@ def test_parent_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         (repo / "pyproject.toml").write_text(f'[project]\nname="{name}"\nversion="0"\n')
         git(repo, "add", "pyproject.toml")
         git(repo, "commit", "-qm", "initial")
-        (repo / ".venv").mkdir()
-        (repo / ".venv/host").touch()
         (repo / ".devcontainer.json").write_text("invalid")
         peer = tmp_path / name
         git(repo, "worktree", "add", "--detach", str(peer))
@@ -200,6 +198,7 @@ def test_parent_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     cid = launch()
     try:
+        jailed(cid, Path(__file__).with_name("uv-parent.sh").read_text())
         jailed(
             cid,
             """
@@ -207,7 +206,6 @@ for name in one two; do
     cd "$name"
     git worktree prune
     git gc
-    uv sync --offline
     prefix=$(uv run --offline python -c 'import sys; print(sys.prefix)')
     case "$prefix" in /cache/venv-*) ;; *) exit 1 ;; esac
     echo "$name" > "$prefix/owner"
@@ -226,10 +224,10 @@ done
             git(parent / name, "worktree", "prune", "--expire=now")
             git(parent / name, "gc")
             assert git(tmp_path / name, "show", ":pending") == name
-            assert list((parent / name / ".venv").iterdir()) == [
-                parent / name / ".venv/host"
-            ]
+            assert (parent / name / ".venv/pyvenv.cfg").is_file()
         for recreate in (False, True):
+            if recreate:
+                monkeypatch.setattr(sys, "stdin", Terminal("yes"))
             current = launch(recreate)
             assert (current != cid) == recreate
             jailed(
@@ -240,6 +238,7 @@ for name in one two; do
     test "$(git show :pending)" = private-$name
     prefix=$(uv run --offline python -c 'import sys; print(sys.prefix)')
     test "$(cat "$prefix/owner")" = "$name"
+    uv pip show --offline "only_$name"
 done
 """,
             )

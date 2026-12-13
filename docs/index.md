@@ -52,25 +52,34 @@ Python cache.
 ### Multiple repositories
 
 Run `t3-sandbox --local-image "$image"` in a non-Git parent such as `~/code`
-with no devcontainer of its own. The parent gets one T3 server, profile and
+with no devcontainer of its own. **Start `t3` from that parent before changing
+directories** so the jail's writable root covers all the clones.
+The parent gets one T3 server, profile and
 thread volume. Child devcontainers are ignored. **Trust everything under the
 parent.** Every agent can edit all siblings, including Git hooks, configuration
 and indexes. A separate launch inside a clone has its own T3 state.
 
 Only immediate ordinary clones with a real `.git` directory are supported.
-Child Git files (including linked checkouts) are refused. Symlinked folders
-and deeper repositories are outside discovery. Each clone gets its own
-private worktree registry. One prompt lists the clones and asks to create
-missing locks and add missing local `gc.pruneExpire never` settings.
+Launch linked checkouts separately. Child Git files block a parent launch.
+The launcher skips symlinked folders and deeper repositories. **Never create
+T3 worktrees in undiscovered repositories.** Host Git pruning can delete
+their registrations and staged indexes.
+
+Each discovered clone gets a private worktree registry. On creation or
+recreation, one prompt lists the clones and asks to share the whole parent,
+create missing locks and add missing local `gc.pruneExpire never` settings.
 Conflicting values block launch. Review the precautions below. Setup can
 partially succeed and cleanup leaves those host changes in place.
 
 Run `uv sync` and `uv run python` **from inside the clone or its worktree**.
-The image chooses a cached environment per Git common directory, leaving
-host `.venv` directories alone. Changing projects with uv flags such as
-`--project`, activating environments manually and bare Python commands
-do not select a clone's environment. Install extra Python versions in the
-outer shell with `uv python install --no-config --no-bin 3.13` as needed.
+Run `uv sync` before `uv pip`. By default, linked worktrees of one clone
+share its cached environment, leaving host `.venv` directories alone.
+To override it, set `UV_PROJECT_ENVIRONMENT` to a distinct absolute path
+or activate a dedicated environment such as tox's. Use `cd` to switch
+projects. The wrapper rejects `--project` and `--directory`. Use `--` before
+a child command that takes these flags. Bare Python commands do not switch
+environments. Install extra Python versions in the outer shell with
+`uv python install --no-config --no-bin 3.13` as needed.
 
 Close the shells and run `clean --image` before adding clones. Launch again
 to discover them, or use `--image --recreate --local-image "$image"` after
