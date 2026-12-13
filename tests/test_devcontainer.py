@@ -289,6 +289,14 @@ def test_image_user(project: Path, raw: str) -> None:
         check_inspection(plan, [data])
 
 
+@pytest.mark.parametrize(
+    "config", [{"runArgs": ["--user=root"]}, {"containerUser": "root"}]
+)
+def test_root_override_for_cli_user_mapping(project: Path, config: Config) -> None:
+    plan = make_plan(project, **config)
+    assert plan.override["runArgs"] == [*REQUIRED, "--user=root"]
+
+
 def test_user_precedence_and_default_workspace(project: Path) -> None:
     plan = make_plan(project, runArgs=["-u", "0"])
     assert plan.override["containerUser"] == "root"
@@ -451,6 +459,7 @@ def test_image_features(project: Path) -> None:
         {
             "image": "ghcr.io/org/image:sensitive",
             "features": {
+                "./local-tool": {},
                 "ghcr.io/org/tool:1": {"option": "sensitive"},
                 "https://sensitive@example.org/tool": {},
             },
@@ -459,6 +468,7 @@ def test_image_features(project: Path) -> None:
     output = StringIO()
     approve(plan, terminal=Terminal("y"), output=output)
     report = output.getvalue()
+    assert "Feature './local-tool'" in report
     assert "Image ghcr.io/org/image" in report and "Feature ghcr.io/org/tool" in report
     assert "sensitive" not in report
 

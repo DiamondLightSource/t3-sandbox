@@ -55,6 +55,8 @@ def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
                 "read-configuration",
                 "--docker-path",
                 "podman",
+                "--mount-workspace-git-root",
+                "false",
                 "--workspace-folder",
                 str(project),
                 "--config",
@@ -71,6 +73,10 @@ def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
         config = json.loads(result.stdout)["configuration"]
         if not isinstance(config, dict):
             raise RefusalError("Invalid configuration")
+    except subprocess.TimeoutExpired:
+        raise RefusalError(
+            "Reading devcontainer configuration timed out after 60s"
+        ) from None
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         raise RefusalError("Cannot read devcontainer configuration") from None
     config = cast(Config, config)
@@ -272,6 +278,9 @@ def prepare(project: Path, file: Path, config: Config) -> Plan:
     )
     if root:
         override["containerUser"] = "root"
+    if "containerUser" in override:
+        # The CLI consults runArgs, not containerUser, when choosing keep-id.
+        override["runArgs"].append("--user=root")
     if "workspaceMount" not in config:
         override.setdefault("workspaceFolder", workspace["target"])
     return Plan(

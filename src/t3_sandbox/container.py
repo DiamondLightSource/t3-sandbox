@@ -1,0 +1,382 @@
+"""Provision one project's devcontainer. No shell or T3 server is started."""
+
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory, TemporaryFile
+from types import FrameType
+
+from .approval import approve, fingerprint
+from .config import LOGIN, Plan, RefusalError, project_key, read_config
+from .engine import LABEL, adapter, container_id, inspect, podman
+from .inspection import check_inspection
+from .tools import devcontainer
+
+SANDBOX = "5.4.0b4"
+T3 = "0.1.16"
+READY = f"""
+cd /usr/libexec/claude-sandbox &&
+test "$(cat version)" = 5.4.0-beta.4 &&
+test "$(cat t3-dist/.sandbox-version)" = {T3} &&
+test -x t3-dist/t3 && test -x t3-run && test -r /etc/t3code/policy.json &&
+command -v t3 && command -v claude-sandbox
+"""
+
+
+@dataclass(frozen=True)
+class Container:
+    id: str
+    workspace: str
+
+
+def _reuse_key(plan: Plan) -> str:
+    """Only commit inputs seen before hooks run. Approval covers more files."""
+    config = plan.override.copy()
+    config.pop("remoteEnv", None)  # Applied by the CLI for each session.
+    digest = hashlib.sha256(
+        json.dumps([str(plan.file), config], sort_keys=True).encode()
+    )
+    if name := config.get("build", {}).get("dockerfile") or config.get("dockerFile"):
+        with (plan.file.parent / name).open("rb") as stream:
+            digest.update(hashlib.file_digest(stream, "sha256").digest())
+    return digest.hexdigest()
+
+
+@contextmanager
+def _interrupts() -> Generator[None, None, None]:
+    """Unwind through the process group and container cleanup on terminal loss."""
+    interrupted = False
+
+    def stop(signum: int, frame: FrameType | None) -> None:
+        nonlocal interrupted
+        if not interrupted:
+            interrupted = True
+            raise RefusalError(
+                f"Provisioning interrupted by {signal.Signals(signum).name}"
+            )
+
+    signals = (signal.SIGHUP, signal.SIGTERM)
+    previous = {sig: signal.getsignal(sig) for sig in signals}
+    try:
+        for sig in signals:
+            signal.signal(sig, stop)
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def _install(cid: str) -> None:
+    def available(script: str) -> bool:
+        return podman("exec", cid, "sh", "-c", script, optional=True) is not None
+
+    if available(f"({READY}) || exit 1"):
+        return
+    if not available("command -v apt-get || exit 1"):
+        raise RefusalError("Expected a Debian or Ubuntu devcontainer with apt-get")
+    if not available("command -v uvx || exit 1"):
+        for tool in ("uv", "uvx"):
+            source = shutil.which(tool)
+            if not source:
+                raise RefusalError(f"Missing host {tool}")
+            podman("cp", str(Path(source).resolve()), f"{cid}:/usr/local/bin/{tool}")
+    try:
+        podman(
+            "exec",
+            "-e",
+            "WITH_T3=1",
+            "-e",
+            f"T3_VERSION={T3}",
+            cid,
+            "uvx",
+            f"claude-sandbox@{SANDBOX}",
+            "install",
+            timeout=900,
+            action=f"Installing claude-sandbox {SANDBOX} and T3 Code {T3}",
+        )
+    except RefusalError as error:
+        raise RefusalError(
+            f"{error}. Check container access to apt repositories, PyPI and "
+            "GitHub releases, and available disk space."
+        ) from None
+    # The installer may preserve an older binary after a failed download.
+    if not available(f"({READY}) || exit 1"):
+        raise RefusalError(
+            "Pinned sandbox or T3 Code installation incomplete. Check GitHub "
+            "release access and the installed T3 binary and managed policy."
+        )
+
+
+def _identity(cid: str, project: Path) -> None:
+    if not shutil.which("git"):
+        return
+    for key in ("user.name", "user.email"):
+        args = ("exec", cid, "git", "config", "--global", key)
+        if podman(*args, optional=True) is None:
+            try:
+                value = subprocess.run(
+                    ["git", "-C", str(project), "config", "--get", key],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+            except (subprocess.SubprocessError, OSError, UnicodeError):
+                raise RefusalError("Cannot read Git identity") from None
+            if value.returncode == 0 and value.stdout.strip():
+                podman(*args, value.stdout.strip())
+
+
+def _phase(folder: Path) -> str:
+    # Only display fixed stage names, never CLI diagnostics or hook output.
+    for marker, phase in (
+        ("exec", "container setup or lifecycle hooks"),
+        ("start", "container start"),
+        ("create", "container creation or inspection"),
+        ("build", "image build"),
+        ("pull", "image pull"),
+    ):
+        if (folder / marker).exists():
+            return phase
+    return "CLI initialization or initializeCommand"
+
+
+def _hint(folder: Path, report: bytes) -> str:
+    # Match known CLI messages, never interpolate the report or its arguments.
+    if b"Lockfile does not" in report:
+        return "Review the Feature versions and regenerate the project lockfile."
+    # Earlier failures may quote metadata containing every configured hook.
+    if (folder / "exec").exists():
+        for hook in (
+            "onCreateCommand",
+            "updateContentCommand",
+            "postCreateCommand",
+            "postStartCommand",
+        ):
+            if hook.encode() in report:
+                return (
+                    f"Check {hook} and its scripts for errors or interactive prompts."
+                )
+        return "Check setup scripts for missing tools and interactive prompts."
+    if (folder / "start").exists():
+        return "Check the image entrypoint and whether the container stays running."
+    if (folder / "create").exists():
+        return "Check bind sources, device access and rootless Podman configuration."
+    if (folder / "build").exists():
+        return "Check the Dockerfile, build context, build arguments and Features."
+    if (folder / "pull").exists():
+        return "Check the image name and registry access."
+    return "Check initializeCommand, Feature resolution and rootless Podman setup."
+
+
+@contextmanager
+def _cli_session(
+    args: list[str], out: int, folder: Path, timeout: float
+) -> Generator[int, None, None]:
+    # exec keeps the shell's PID. The adapter checks its parent even when a
+    # pseudo-terminal puts it in a separate session.
+    try:
+        proc = subprocess.Popen(
+            ["/bin/sh", "-c", 'export T3_SANDBOX_UP_PID=$$; exec "$@"', "up", *args],
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        raise RefusalError("Cannot start devcontainer CLI") from None
+    try:
+        # Keep the session leader unreaped through result validation. Its PID
+        # cannot be reused for an unrelated process group during cleanup.
+        deadline = time.monotonic() + timeout
+        while True:
+            status = os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+            if status is not None:
+                break
+            if time.monotonic() >= deadline:
+                raise RefusalError(
+                    f"Devcontainer timed out after {timeout}s during {_phase(folder)}. "
+                    f"{_hint(folder, b'')}"
+                )
+            time.sleep(0.05)
+        yield status.si_status
+    except ChildProcessError:
+        raise RefusalError("Lost the devcontainer CLI child process") from None
+    except BaseException:
+        with suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        raise
+    finally:
+        proc.wait(timeout=5)
+
+
+def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
+    override = folder / "devcontainer.json"
+    override.write_text(json.dumps(plan.override))
+    lockfile = plan.file.with_name(
+        plan.file.name.replace("devcontainer.", "devcontainer-lock.")
+    )
+    args = [
+        *cli,
+        "up",
+        "--docker-path",
+        adapter(folder, plan),
+        "--workspace-folder",
+        str(plan.project),
+        "--config",
+        str(plan.file),
+        "--override-config",
+        str(override),
+        "--id-label",
+        f"{LABEL}={plan.project}",
+        "--skip-post-attach",
+        "--buildkit",
+        "never",
+        "--update-remote-user-uid-default",
+        "never",
+        "--frozen-lockfile" if lockfile.exists() else "--no-lockfile",
+    ]
+    # Approved helpers may retain stdout. Read the result without waiting for EOF.
+    with (
+        TemporaryFile() as out,
+        _cli_session(args, out.fileno(), folder, timeout) as status,
+    ):
+        if (folder / "refusal").exists():
+            reason = (folder / "refusal").read_text()
+            if reason.startswith("Podman create "):
+                reason += f". {_hint(folder, b'')}"
+            raise RefusalError(reason)
+        out.seek(0)
+        report = out.read()
+        if status:
+            raise RefusalError(
+                f"Devcontainer failed during {_phase(folder)} (exit {status}). "
+                f"{_hint(folder, report)}"
+            )
+        try:
+            result = json.loads(report.splitlines()[-1])
+            if result["outcome"] != "success":
+                raise RefusalError(
+                    f"Devcontainer failed during {_phase(folder)}. "
+                    f"{_hint(folder, report)}"
+                )
+            cid = container_id(result["containerId"])
+            workspace = result["remoteWorkspaceFolder"]
+            if (
+                result["remoteUser"] not in ("root", "0")
+                or not isinstance(workspace, str)
+                or not workspace.startswith("/")
+                or cid != (folder / "checked").read_text()
+            ):
+                raise RefusalError("Unexpected devcontainer result")
+            return Container(cid, workspace)
+        except (KeyError, TypeError, IndexError, json.JSONDecodeError, OSError):
+            raise RefusalError("Invalid devcontainer startup result") from None
+
+
+@_interrupts()
+def _launch(
+    plan: Plan, cli: list[str], folder: Path, recreate: bool, timeout: float
+) -> Container:
+    project = plan.project
+    digest = fingerprint(plan)
+    existing = podman("ps", "-aq", "--no-trunc", "--filter", f"label={LABEL}={project}")
+    cid = container_id(existing) if existing else None
+    building = (not cid or recreate) and any(
+        plan.override.get(k) for k in ("dockerFile", "build", "features")
+    )
+    if cid and recreate:
+        print(
+            "Recreation removes the existing container and its manual installs "
+            "before building. The T3 volume is kept.",
+            file=sys.stderr,
+        )
+    approve(plan, building=building)
+    if building:
+        (folder / "build-approved").touch()
+    reuse_key = _reuse_key(plan)
+    if fingerprint(plan) != digest:
+        raise RefusalError("Devcontainer changed during launch")
+    login = next(m["source"] for m in plan.mounts if m["target"] == LOGIN)
+    Path(login).mkdir(mode=0o700, parents=True, exist_ok=True)
+    record = folder.parent / (project_key(project) + ".container")
+    stopped = False
+    if cid:
+        data = inspect(cid, project)
+        if not record.is_file() or record.read_text().splitlines()[:1] != [cid]:
+            raise RefusalError(
+                f"Unrecognised container {cid}. Check its labels and mounts with "
+                f"podman container inspect {cid}. Only remove it manually after "
+                "confirming ownership, then retry."
+            )
+        if recreate:
+            podman("rm", "-f", "-t", "5", cid)
+        else:
+            if record.read_text() != f"{cid}\n{reuse_key}":
+                raise RefusalError("Devcontainer changed. Recreate it to apply changes")
+            check_inspection(plan, [data])
+            stopped = not data["State"]["Running"]
+            (folder / "checked").write_text(cid)
+    # Inspection or removing the old container can take several seconds.
+    if fingerprint(plan) != digest:
+        raise RefusalError("Devcontainer changed before startup. Review it again")
+    try:
+        container = _up(cli, plan, folder, timeout)
+        check_inspection(plan, [inspect(container.id, project)])
+        _install(container.id)
+        _identity(container.id, project)
+        (folder / "record").write_text(f"{container.id}\n{reuse_key}")
+        (folder / "record").replace(record)
+        return container
+    except BaseException as error:
+        try:
+            created = folder / "created"
+            if created.exists():
+                new = container_id(created.read_text().strip())
+                inspect(new, project)
+                podman("rm", "-f", "-t", "5", new)
+            elif cid and stopped:
+                podman("stop", "-t", "5", cid)
+        except Exception as cleanup:
+            reason = str(cleanup) if isinstance(cleanup, RefusalError) else "I/O error"
+            error.add_note(
+                f"Container cleanup failed ({reason}). Check podman ps -a "
+                "and verify project labels before removing anything."
+            )
+        raise
+
+
+def provision(
+    project: Path, *, recreate: bool = False, timeout: float = 1200
+) -> Container:
+    """Run the approved lifecycle and return the ready container and workspace."""
+    project = project.resolve(strict=True)
+    if "=" in str(project):
+        raise RefusalError("Project path cannot contain '=' in devcontainer CLI labels")
+    if (
+        os.getuid() == 0
+        or podman("info", "--format", "{{.Host.Security.Rootless}}") != "true"
+    ):
+        raise RefusalError("Run as an ordinary user with rootless Podman")
+    state = (Path.home() / ".local/state/t3-sandbox/approvals").resolve()
+    if state.is_relative_to(project):
+        raise RefusalError("Approval directory must be outside the project")
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (state / (project_key(project) + ".lock")).open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RefusalError("Project is already being provisioned") from None
+        with TemporaryDirectory(dir=state) as directory:
+            folder = Path(directory)
+            cli = devcontainer(folder)
+            return _launch(read_config(project, cli), cli, folder, recreate, timeout)

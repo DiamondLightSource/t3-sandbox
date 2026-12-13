@@ -81,7 +81,8 @@ def _show_inputs(plan: Plan, output: TextIO) -> None:
     if image := config.get("image"):
         print("Image", _name(image), file=output)
     for feature in config.get("features", {}):
-        print("Feature", _name(feature), file=output)
+        name = ascii(feature) if feature.startswith("./") else _name(feature)
+        print("Feature", name, file=output)
     build: Config = config.get("build", {})
     if name := build.get("dockerfile") or config.get("dockerFile"):
         dockerfile = (plan.file.parent / name).resolve()
@@ -106,6 +107,7 @@ def approve(
     plan: Plan,
     *,
     state: Path | None = None,
+    building: bool = False,
     terminal: TextIO | None = None,
     output: TextIO | None = None,
 ) -> None:
@@ -128,7 +130,7 @@ def approve(
     if previous and not host_command:
         if hashlib.sha256(plan.file.read_bytes()).digest() != plan.source_hash:
             raise RefusalError("Devcontainer changed during review. Read it again")
-        if previous == digest:
+        if previous == digest and not building:
             return
         if previous == "declined " + digest:
             raise RefusalError(f"Previously declined. Remove {record} to ask again")
@@ -148,6 +150,12 @@ def approve(
             file=output,
         )
         _commands(plan.override["initializeCommand"], output)
+    if building:
+        print(
+            "Allow Podman to build on the host before inspection, including "
+            "Dockerfile commands, Features and access to the build context.",
+            file=output,
+        )
     _show_inputs(plan, output)
     for mount in plan.mounts:
         print(
@@ -160,7 +168,8 @@ def approve(
     if fingerprint(plan) != digest:
         raise RefusalError("Devcontainer changed during approval")
     accepted = answer in ("y", "yes")
-    if accepted or (not host_command and answer in ("n", "no")):
+    # Declining a rebuild leaves an existing approval for reuse intact.
+    if accepted or (not host_command and previous != digest and answer in ("n", "no")):
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=state, delete=False, mode="w") as temp:
             temp.write(digest if accepted else "declined " + digest)
