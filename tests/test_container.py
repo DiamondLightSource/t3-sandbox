@@ -1,15 +1,20 @@
 # pyright: reportPrivateUsage=false
 
+import fcntl
 import json
 import shutil
+import signal
+import subprocess
 import sys
+import time
 from io import StringIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 
 from t3_sandbox import container, engine, tools
-from t3_sandbox.approval import approve, fingerprint
+from t3_sandbox.approval import approve
 from t3_sandbox.config import Config, Plan, RefusalError, prepare, project_key
 
 
@@ -125,7 +130,7 @@ def test_failed_launch(
 
     if existing != "foreign":
         (tmp_path / (project_key(plan.project) + ".container")).write_text(
-            f"{CID}\n{fingerprint(plan)}"
+            f"{CID}\n{container._reuse_key(plan)}"
         )
     monkeypatch.setattr(container, "podman", podman)
     monkeypatch.setattr(container, "inspect", inspect)
@@ -136,7 +141,10 @@ def test_failed_launch(
     monkeypatch.setattr(container, "check_inspection", checked)
     monkeypatch.setattr(container, "_up", fail)
     with pytest.raises(
-        RefusalError, match="Unrecognised" if existing == "foreign" else "failed"
+        RefusalError,
+        match=f"Unrecognised.*podman container inspect {CID}"
+        if existing == "foreign"
+        else "failed",
     ):
         container._launch(plan, [], folder, existing == "foreign", 10)
     assert changes == {
@@ -185,3 +193,155 @@ def test_bad_cache(plan: Plan, tmp_path: Path) -> None:
     (cache / f"cli-{tools.CLI}.tgz").write_bytes(b"untrusted")
     with pytest.raises(RefusalError, match="checksum"):
         tools.devcontainer(tmp_path)
+
+
+def test_reuse_and_build_approval(
+    plan: Plan,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    folder = plan.project / ".devcontainer"
+    folder.mkdir()
+    dockerfile = folder / "Dockerfile"
+    dockerfile.write_text("FROM example")
+    config: Config = {"build": {"dockerfile": ".devcontainer/Dockerfile"}}
+    plan.file.write_text(json.dumps(config))
+    record = tmp_path / (project_key(plan.project) + ".container")
+    builds: list[bool] = []
+
+    def podman(*args: str) -> str:
+        assert args[0] in ("ps", "rm")
+        return CID if record.exists() else ""
+
+    def inspect(*args: object) -> Config:
+        return {"State": {"Running": True}}
+
+    def skip(*args: object) -> None:
+        pass
+
+    def up(
+        cli: list[str], current: Plan, private: Path, timeout: float
+    ) -> container.Container:
+        allowed = (private / "build-approved").exists()
+        builds.append(allowed)
+        if not allowed:
+            assert (private / "checked").read_text() == CID
+            with pytest.raises(RefusalError, match="Unexpected build"):
+                engine.guarded(private, ["build", "."])
+        (folder / ".env").write_text("generated")
+        if len(builds) == 4:
+            # Never record a change made by a hook as the approved build.
+            dockerfile.write_text("FROM changed")
+        return container.Container(CID, "/workspaces/project")
+
+    monkeypatch.setattr(container, "podman", podman)
+    monkeypatch.setattr(container, "inspect", inspect)
+    monkeypatch.setattr(container, "check_inspection", skip)
+    monkeypatch.setattr(container, "_up", up)
+    monkeypatch.setattr(container, "_install", skip)
+    monkeypatch.setattr(container, "_identity", skip)
+
+    def launch(display: str, *, recreate: bool = False, tty: bool = True) -> None:
+        current = prepare(
+            plan.project, plan.file, dict(config, remoteEnv={"DISPLAY": display})
+        )
+        monkeypatch.setattr(sys, "stdin", Terminal("yes") if tty else StringIO())
+        with TemporaryDirectory(dir=tmp_path) as private:
+            container._launch(current, [], Path(private), recreate, 5)
+
+    launch(":1")
+    # Generated files and session changes still invalidate approval.
+    with pytest.raises(RefusalError, match="terminal"):
+        launch(":1", tty=False)
+    launch(":1")
+    with pytest.raises(RefusalError, match="terminal"):
+        launch(":2", tty=False)
+    launch(":2")
+    launch(":2", tty=False)
+    with pytest.raises(RefusalError, match="terminal"):
+        launch(":2", recreate=True, tty=False)
+    with pytest.raises(RefusalError, match="Recreate"):
+        launch(":2")
+    launch(":2", recreate=True)
+    config["containerEnv"] = {"MODE": "new"}
+    plan.file.write_text(json.dumps(config))
+    with pytest.raises(RefusalError, match="Recreate"):
+        launch(":2")
+    assert builds == [True, False, False, False, True]
+
+
+@pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGTERM])
+def test_interrupt(
+    plan: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sig: signal.Signals
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def podman(*args: str) -> str:
+        calls.append(args)
+        return ""
+
+    def inspect(cid: str, project: Path) -> Config:
+        assert cid == CID and project == plan.project
+        return {}
+
+    monkeypatch.setattr(container, "podman", podman)
+    monkeypatch.setattr(container, "inspect", inspect)
+    # Both CLI and hook keep the lock until their process group is gone.
+    script = f"""
+import fcntl, os, pathlib, subprocess, time
+folder = pathlib.Path({str(tmp_path)!r})
+(folder / "created").write_text({CID!r})
+with (folder / "lock").open("w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    subprocess.Popen(["sleep", "15"], pass_fds=[lock.fileno()])
+    os.kill(os.getppid(), {int(sig)})
+    time.sleep(15)
+"""
+    before = signal.getsignal(sig)
+    with pytest.raises(RefusalError, match=sig.name):
+        container._launch(plan, [sys.executable, "-c", script], tmp_path, False, 5)
+    assert signal.getsignal(sig) == before
+    assert calls[1:] == [("rm", "-f", "-t", "5", CID)]
+    with (tmp_path / "lock").open() as lock:
+        for _ in range(100):
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                time.sleep(0.01)
+        else:
+            pytest.fail("CLI or hook survived interruption")
+
+
+@pytest.mark.parametrize(
+    "marker,phase", [("build", "image build"), ("exec", "lifecycle hooks")]
+)
+def test_stage_error(plan: Plan, tmp_path: Path, marker: str, phase: str) -> None:
+    (tmp_path / marker).touch()
+    script = "import sys; print('sensitive'); sys.exit('sensitive')"
+    with pytest.raises(RefusalError, match=phase) as failure:
+        container._up([sys.executable, "-c", script], plan, tmp_path, 5)
+    assert "sensitive" not in str(failure.value)
+
+
+def test_installer_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "install" in args:
+            raise subprocess.TimeoutExpired(args, 900, stderr=b"sensitive")
+        return subprocess.CompletedProcess(
+            args, int("t3-dist" in args[-1]), stdout="", stderr="sensitive"
+        )
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(
+        RefusalError, match="Installing claude-sandbox.*timed out after 900s"
+    ) as failure:
+        container._install(CID)
+    assert "sensitive" not in str(failure.value)
+
+
+def test_label_path(tmp_path: Path) -> None:
+    project = tmp_path / "a=b"
+    project.mkdir()
+    with pytest.raises(RefusalError, match="cannot contain '='"):
+        container.provision(project)

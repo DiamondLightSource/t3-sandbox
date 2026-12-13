@@ -27,10 +27,11 @@ on first use. The override is temporary. Project configuration stays unchanged.
 
 Use a root Debian or Ubuntu container with a single image or Dockerfile.
 Discovery checks `.devcontainer/devcontainer.json` and `.devcontainer.json`.
-Named subdirectories, GPU requests, nested mount targets and extra mount
-options are unsupported. Use simple binds or named volumes with type, source
-and target. The override uses host networking, tun, disabled SELinux labels, an unmasked
-`/proc`, the shared terminal login and a per-project T3 volume.
+Project paths containing `=`, named subdirectories, GPU requests, nested
+mount targets and extra mount options are unsupported. Use simple binds or
+named volumes with type, source and target. The override uses host networking,
+tun, disabled SELinux labels, an unmasked `/proc`, the shared terminal login
+and a per-project T3 volume.
 
 Review host binds carefully, especially a workspace that includes sibling
 projects. If the parent directory is mounted, keep the project in a subfolder
@@ -41,8 +42,9 @@ Read `initializeCommand` and the scripts it runs before approving. Scripts
 outside `.devcontainer` can change without a configuration change. Resolved
 arguments may contain secrets. The prompt hides complex shell commands and
 shows simple command names, build paths and environment key names. Changes
-during review require a fresh read. Host commands, Dockerfiles and Features
-require terminal approval on each launch, even for unchanged configurations.
+during review require a fresh read. Host commands require terminal
+approval on every launch. Dockerfile and Feature builds require approval when
+creating or recreating a container. Reuse blocks builds.
 The launcher records approvals under `~/.local/state/t3-sandbox/approvals`.
 Unless there is a host command, it remembers explicit declines until the
 resolved configuration, devcontainer files or Dockerfile change. Remove the
@@ -58,9 +60,17 @@ nonempty project `remoteUser` overrides the last value in image metadata.
 
 Provisioning installs claude-sandbox 5.4.0b4 and T3 Code 0.1.16 inside the
 container, copying uv and uvx if missing. It fills missing global Git identity
-from the host project. Repeated calls reuse the project container.
-Use `provision(project, recreate=True)` after configuration changes. This
-removes the old container, including manual installs, and keeps the T3 volume.
+from the host project. Changes to `remoteEnv` or generated files such as
+`.devcontainer/.env` can trigger another approval without forcing a rebuild.
+
+Use `provision(project, recreate=True)` for container configuration or
+Dockerfile changes. **Recreation removes the old container and manual
+installs before building**, even if the replacement fails. The T3 volume
+survives. A failed reuse leaves an already running container alone.
+
 Startup times out after 20 minutes by default. Installation has a separate
-15-minute limit. A failed launch removes newly created containers and leaves
-previously running ones alone.
+15-minute limit. Errors identify the stage and hide potentially sensitive
+command output. Hangup and termination interrupt startup and trigger cleanup.
+If an unrecognised container blocks startup, inspect the reported ID locally
+with `podman container inspect ID`. Verify its project label and mounts before
+removing it manually. Keep the inspection output private.

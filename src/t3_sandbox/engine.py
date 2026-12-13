@@ -15,7 +15,10 @@ LABEL = "io.diamondlightsource.t3-sandbox.project"
 RUN = ["run", "--sig-proxy=false", "-a", "STDOUT", "-a", "STDERR"]
 
 
-def podman(*args: str, timeout: int = 60, optional: bool = False) -> str | None:
+def podman(
+    *args: str, timeout: int = 60, optional: bool = False, action: str | None = None
+) -> str | None:
+    action = action or f"Podman {args[0]}"
     try:
         result = subprocess.run(
             ["podman", *args],
@@ -28,9 +31,11 @@ def podman(*args: str, timeout: int = 60, optional: bool = False) -> str | None:
             return result.stdout.strip()
         if optional and result.returncode == 1:
             return None
-    except (OSError, UnicodeError, subprocess.SubprocessError):
-        pass
-    raise RefusalError(f"Podman {args[0]} failed or timed out")
+    except subprocess.TimeoutExpired:
+        raise RefusalError(f"{action} timed out after {timeout}s") from None
+    except (OSError, UnicodeError):
+        raise RefusalError(f"{action} could not run") from None
+    raise RefusalError(f"{action} failed (exit {result.returncode})")
 
 
 def container_id(value: str | None) -> str:
@@ -64,11 +69,7 @@ def _inspect_before_start(folder: Path, cid: str) -> None:
     project, mounts = json.loads((folder / "plan").read_text())
     file = folder / "devcontainer.json"
     plan = Plan(Path(project), file, b"", json.loads(file.read_text()), tuple(mounts))
-    try:
-        check_inspection(plan, [inspect(cid, plan.project)])
-    except RefusalError as error:
-        (folder / "refusal").write_text(str(error))
-        raise
+    check_inspection(plan, [inspect(cid, plan.project)])
 
 
 def guarded(folder: Path, args: list[str]) -> list[str]:
@@ -77,6 +78,7 @@ def guarded(folder: Path, args: list[str]) -> list[str]:
     if args[: len(RUN)] == RUN and not checked.exists():
         # Keep the CLI's mounts, labels, shell trampoline and image command.
         # The CLI listens for a start event and expects this process to attach.
+        (folder / "create").touch()
         cid = container_id(
             podman(
                 "create",
@@ -88,22 +90,28 @@ def guarded(folder: Path, args: list[str]) -> list[str]:
         )
         _inspect_before_start(folder, cid)
         checked.write_text(cid)
+        (folder / "start").touch()
         return ["start", "--attach", "--sig-proxy=false", cid]
     if command in ("exec", "start"):
         cid = container_id(checked.read_text())
         if args == ["start", cid]:
             # initializeCommand may have changed bind sources since preflight.
             _inspect_before_start(folder, cid)
+            (folder / "start").touch()
             return args
         if args[:2] == ["exec", "-i"]:
             i = 2
             while i < len(args) and args[i] in ("-u", "-e", "-w"):
                 i += 2
             if i < len(args) and args[i] == cid:
+                (folder / "exec").touch()
                 return args
-    if command == "build" and (folder / "build-approved").exists():
+    if command == "build" and not (folder / "build-approved").exists():
+        raise RefusalError("Unexpected build without approval")
+    if command in ("build", "pull"):
+        (folder / command).touch()
         return args
-    if command in ("-v", "version", "ps", "inspect", "events", "pull", "info"):
+    if command in ("-v", "version", "ps", "inspect", "events", "info"):
         return args
     if args == ["buildx", "version"]:
         return args
@@ -111,5 +119,10 @@ def guarded(folder: Path, args: list[str]) -> list[str]:
 
 
 if __name__ == "__main__":
-    arguments = guarded(Path(sys.argv[1]), sys.argv[2:])
+    folder = Path(sys.argv[1])
+    try:
+        arguments = guarded(folder, sys.argv[2:])
+    except RefusalError as error:
+        (folder / "refusal").write_text(str(error))
+        sys.exit(1)
     os.execvp("podman", ["podman", *arguments])

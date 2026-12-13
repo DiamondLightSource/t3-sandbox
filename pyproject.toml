@@ -11,7 +11,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
 ]
-description = "A confined browser window for T3 Code on Linux"
+description = "Project devcontainers and a confined browser window for T3 Code on Linux"
 dependencies = [
     "nodejs-wheel-binaries==24.19.0",
 ]

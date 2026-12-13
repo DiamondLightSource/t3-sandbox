@@ -1,15 +1,18 @@
 """Provision one project's devcontainer. No shell or T3 server is started."""
 
 import fcntl
+import hashlib
 import json
 import os
 import shutil
 import signal
 import subprocess
-from contextlib import suppress
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
+from types import FrameType
 
 from .approval import approve, fingerprint
 from .config import LOGIN, Plan, RefusalError, project_key, read_config
@@ -32,6 +35,43 @@ command -v t3 && command -v claude-sandbox
 class Container:
     id: str
     workspace: str
+
+
+def _reuse_key(plan: Plan) -> str:
+    """Only commit inputs seen before hooks run. Approval covers more files."""
+    config = plan.override.copy()
+    config.pop("remoteEnv", None)  # Applied by the CLI for each session.
+    digest = hashlib.sha256(
+        json.dumps([str(plan.file), config], sort_keys=True).encode()
+    )
+    if name := config.get("build", {}).get("dockerfile") or config.get("dockerFile"):
+        with (plan.file.parent / name).open("rb") as stream:
+            digest.update(hashlib.file_digest(stream, "sha256").digest())
+    return digest.hexdigest()
+
+
+@contextmanager
+def _interrupts() -> Generator[None, None, None]:
+    """Unwind through the process group and container cleanup on terminal loss."""
+    interrupted = False
+
+    def stop(signum: int, frame: FrameType | None) -> None:
+        nonlocal interrupted
+        if not interrupted:
+            interrupted = True
+            raise RefusalError(
+                f"Provisioning interrupted by {signal.Signals(signum).name}"
+            )
+
+    signals = (signal.SIGHUP, signal.SIGTERM)
+    previous = {sig: signal.getsignal(sig) for sig in signals}
+    try:
+        for sig in signals:
+            signal.signal(sig, stop)
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 def _install(cid: str) -> None:
@@ -59,6 +99,7 @@ def _install(cid: str) -> None:
         f"claude-sandbox@{SANDBOX}",
         "install",
         timeout=900,
+        action=f"Installing claude-sandbox {SANDBOX} and T3 Code {T3}",
     )
     # The installer may preserve an older binary after a failed download.
     if not available(f"({READY}) || exit 1"):
@@ -82,6 +123,20 @@ def _identity(cid: str, project: Path) -> None:
                 raise RefusalError("Cannot read Git identity") from None
             if value.returncode == 0 and value.stdout.strip():
                 podman(*args, value.stdout.strip())
+
+
+def _phase(folder: Path) -> str:
+    # Only display fixed stage names, never CLI diagnostics or hook output.
+    for marker, phase in (
+        ("exec", "container setup or lifecycle hooks"),
+        ("start", "container start"),
+        ("create", "container creation or inspection"),
+        ("build", "image build"),
+        ("pull", "image pull"),
+    ):
+        if (folder / marker).exists():
+            return phase
+    return "CLI initialization or initializeCommand"
 
 
 def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
@@ -112,28 +167,37 @@ def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
     # An attached start or events watcher can inherit the output descriptors.
     # Don't wait for EOF from them or let them survive an interrupted up.
     with TemporaryFile() as out:
-        proc = subprocess.Popen(
-            args,
-            stdin=subprocess.DEVNULL,
-            stdout=out,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
+        try:
+            proc = subprocess.Popen(
+                args,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError:
+            raise RefusalError("Cannot start devcontainer CLI") from None
         try:
             status = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            raise RefusalError("Devcontainer startup timed out") from None
+            raise RefusalError(
+                f"Devcontainer timed out after {timeout}s during {_phase(folder)}"
+            ) from None
         finally:
             with suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
             proc.wait(timeout=5)
         if (folder / "refusal").exists():
             raise RefusalError((folder / "refusal").read_text())
+        if status:
+            raise RefusalError(
+                f"Devcontainer failed during {_phase(folder)} (exit {status})"
+            )
         out.seek(0)
         try:
             result = json.loads(out.read().splitlines()[-1])
-            if status or result["outcome"] != "success":
-                raise RefusalError("Devcontainer build, inspection or startup failed")
+            if result["outcome"] != "success":
+                raise RefusalError(f"Devcontainer failed during {_phase(folder)}")
             cid = container_id(result["containerId"])
             workspace = result["remoteWorkspaceFolder"]
             if (
@@ -148,6 +212,7 @@ def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
             raise RefusalError("Invalid devcontainer startup result") from None
 
 
+@_interrupts()
 def _launch(
     plan: Plan, cli: list[str], folder: Path, recreate: bool, timeout: float
 ) -> Container:
@@ -155,10 +220,13 @@ def _launch(
     digest = fingerprint(plan)
     existing = podman("ps", "-aq", "--no-trunc", "--filter", f"label={LABEL}={project}")
     cid = container_id(existing) if existing else None
-    building = any(plan.override.get(k) for k in ("dockerFile", "build", "features"))
+    building = (not cid or recreate) and any(
+        plan.override.get(k) for k in ("dockerFile", "build", "features")
+    )
     approve(plan, building=building)
     if building:
         (folder / "build-approved").touch()
+    reuse_key = _reuse_key(plan)
     if fingerprint(plan) != digest:
         raise RefusalError("Devcontainer changed during launch")
     login = next(m["source"] for m in plan.mounts if m["target"] == LOGIN)
@@ -168,11 +236,15 @@ def _launch(
     if cid:
         data = inspect(cid, project)
         if not record.is_file() or record.read_text().splitlines()[:1] != [cid]:
-            raise RefusalError("Unrecognised container. Check project labels")
+            raise RefusalError(
+                f"Unrecognised container {cid}. Check its labels and mounts with "
+                f"podman container inspect {cid}. Only remove it manually after "
+                "confirming ownership, then retry."
+            )
         if recreate:
             podman("rm", "-f", "-t", "5", cid)
         else:
-            if record.read_text() != f"{cid}\n{digest}":
+            if record.read_text() != f"{cid}\n{reuse_key}":
                 raise RefusalError("Devcontainer changed. Recreate it to apply changes")
             check_inspection(plan, [data])
             stopped = not data["State"]["Running"]
@@ -182,7 +254,7 @@ def _launch(
         check_inspection(plan, [inspect(container.id, project)])
         _install(container.id)
         _identity(container.id, project)
-        (folder / "record").write_text(f"{container.id}\n{digest}")
+        (folder / "record").write_text(f"{container.id}\n{reuse_key}")
         (folder / "record").replace(record)
         return container
     except BaseException:
@@ -200,12 +272,14 @@ def provision(
     project: Path, *, recreate: bool = False, timeout: float = 1200
 ) -> Container:
     """Run the approved lifecycle and return the ready container and workspace."""
+    project = project.resolve(strict=True)
+    if "=" in str(project):
+        raise RefusalError("Project path cannot contain '=' in devcontainer CLI labels")
     if (
         os.getuid() == 0
         or podman("info", "--format", "{{.Host.Security.Rootless}}") != "true"
     ):
         raise RefusalError("Run as an ordinary user with rootless Podman")
-    project = project.resolve(strict=True)
     state = (Path.home() / ".local/state/t3-sandbox/approvals").resolve()
     if state.is_relative_to(project):
         raise RefusalError("Approval directory must be outside the project")

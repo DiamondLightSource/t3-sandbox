@@ -71,6 +71,10 @@ def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
         config = json.loads(result.stdout)["configuration"]
         if not isinstance(config, dict):
             raise RefusalError("Invalid configuration")
+    except subprocess.TimeoutExpired:
+        raise RefusalError(
+            "Reading devcontainer configuration timed out after 60s"
+        ) from None
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
         raise RefusalError("Cannot read devcontainer configuration") from None
     config = cast(Config, config)
