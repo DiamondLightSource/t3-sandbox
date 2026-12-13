@@ -1,0 +1,88 @@
+"""Run explicitly on a host with uv and rootless Podman."""
+
+import subprocess
+import sys
+from io import StringIO
+from pathlib import Path
+
+import pytest
+
+from t3_sandbox import container, engine
+from t3_sandbox.config import RefusalError, project_key
+
+
+class Terminal(StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+def test_rootless_provision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CI exercises the real CLI, engine and pinned installer in a disposable HOME."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    Path.home().mkdir()
+    monkeypatch.setattr(sys, "stdin", Terminal("yes\nyes\nyes\nyes\n"))
+    project = tmp_path / "project"
+    project.mkdir()
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    for key, value in (("user.name", "CI"), ("user.email", "ci@example.invalid")):
+        subprocess.run(["git", "-C", str(project), "config", key, value], check=True)
+    config = project / ".devcontainer.json"
+    original = """// CLI must parse JSONC, substitute variables and run the hooks.
+    {"image":"docker.io/library/debian:trixie-slim",
+     "postCreateCommand":"touch /created",
+     "postStartCommand":"test -f /created",
+     "remoteEnv":{"PROJECT":"${localWorkspaceFolderBasename}"},
+     "postAttachCommand":"test $PROJECT = project && echo started>>/root/.t3/starts"}"""
+    volume = f"t3-sandbox-{project_key(project)}"
+    cid = None
+    try:
+        # A non-root image must be refused before either entrypoint or hook.
+        project.chmod(0o777)
+        (project / "Dockerfile").write_text(
+            "FROM docker.io/library/debian:trixie-slim\nUSER 1000\n"
+            'ENTRYPOINT ["sh","-c","touch /workspaces/project/ran; sleep 60"]\n'
+        )
+        config.write_text(
+            '{"build":{"dockerfile":"Dockerfile"},"overrideCommand":false,'
+            '"postCreateCommand":"touch /workspaces/project/ran"}'
+        )
+        with pytest.raises(RefusalError, match="must run as root"):
+            container.provision(project)
+        assert not (project / "ran").exists()
+        config.write_text(original)
+        first = container.provision(project)
+        cid = first.id
+        assert first.workspace == "/workspaces/project"
+        assert (
+            engine.podman("exec", cid, "git", "config", "--global", "user.name") == "CI"
+        )
+        engine.podman("exec", cid, "test", "-f", "/created")
+        engine.podman(
+            "exec",
+            "-w",
+            first.workspace,
+            cid,
+            "claude-sandbox",
+            "verify",
+            "--agent",
+            "t3",
+            timeout=180,
+        )
+        engine.podman(
+            "exec", "-w", first.workspace, cid, "t3", "policy", "show", timeout=90
+        )
+        assert container.provision(project) == first
+        engine.podman("stop", "-t", "2", cid)
+        assert container.provision(project) == first
+        cid = container.provision(project, recreate=True).id
+        assert cid != first.id
+        assert engine.podman("exec", cid, "cat", "/root/.t3/starts") == "\n".join(
+            ["started"] * 4
+        )
+        assert config.read_text() == original
+    finally:
+        if cid:
+            subprocess.run(["podman", "rm", "-f", cid], timeout=30, capture_output=True)
+        subprocess.run(
+            ["podman", "volume", "rm", volume], timeout=30, capture_output=True
+        )

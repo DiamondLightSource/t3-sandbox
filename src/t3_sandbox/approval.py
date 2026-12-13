@@ -106,6 +106,7 @@ def approve(
     plan: Plan,
     *,
     state: Path | None = None,
+    building: bool = False,
     terminal: TextIO | None = None,
     output: TextIO | None = None,
 ) -> None:
@@ -128,7 +129,7 @@ def approve(
     if previous and not host_command:
         if hashlib.sha256(plan.file.read_bytes()).digest() != plan.source_hash:
             raise RefusalError("Devcontainer changed during review. Read it again")
-        if previous == digest:
+        if previous == digest and not building:
             return
         if previous == "declined " + digest:
             raise RefusalError(f"Previously declined. Remove {record} to ask again")
@@ -148,6 +149,12 @@ def approve(
             file=output,
         )
         _commands(plan.override["initializeCommand"], output)
+    if building:
+        print(
+            "Allow Podman to build on the host before inspection, including "
+            "Dockerfile commands, Features and access to the build context.",
+            file=output,
+        )
     _show_inputs(plan, output)
     for mount in plan.mounts:
         print(

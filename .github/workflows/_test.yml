@@ -18,7 +18,7 @@ env:
 jobs:
   run:
     runs-on: ${{ inputs.runs-on }}
-    timeout-minutes: 10
+    timeout-minutes: 35
 
     steps:
       - name: Checkout
@@ -42,6 +42,10 @@ jobs:
         run: |
           uv run --locked tox -e tests -- -rs --junitxml=results.xml
           grep -q 'skipped="0"' results.xml
+
+      - name: Exercise the pinned installer and project lifecycle with rootless Podman
+        if: inputs.python-version == '3.11'
+        run: uv run --locked pytest tests/provision_host.py
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
