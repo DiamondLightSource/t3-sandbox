@@ -1,0 +1,10 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: t3-sandbox
+  title: t3-sandbox
+  description: A confined browser window for T3 Code on Linux
+spec:
+  type: application
+  lifecycle: experimental
+  owner: group:default/controls
