@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>t3-sandbox &#8212; t3-sandbox 0.1.dev28+g0d9070434 documentation</title>
+    <title>t3-sandbox &#8212; t3-sandbox 0.1.dev33+g736e8fd1b documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=d7a5a070"></script>
+    <script src="_static/documentation_options.js?v=adff49b0"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -386,26 +386,90 @@
                   
   <section id="t3-sandbox">
 <h1>t3-sandbox<a class="headerlink" href="#t3-sandbox" title="Link to this heading">#</a></h1>
-<p>An unofficial beta project for running <a class="reference external" href="https://github.com/pingdotgg/t3code">T3 Code</a>
+<p>An unofficial beta for running <a class="reference external" href="https://github.com/pingdotgg/t3code">T3 Code</a>
 in a project’s devcontainer. It is independent of T3 Code’s authors.</p>
-<p>The Python modules provision a project’s devcontainer and provide the Linux
-browser window. There is no launcher command or default image yet.
-The window uses rootless Podman to isolate Chrome, Chromium or Edge on a
-network with only a relay to the local server. The current directory and
-port determine the browser profile.</p>
-<p>Run from the <strong>project’s own directory</strong> so projects using the same port
-keep separate browser data. Supply the path to this checkout and the running
-T3 Code server’s container name and port.</p>
-<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>run<span class="w"> </span>--project<span class="w"> </span>/path/to/t3-sandbox<span class="w"> </span>python<span class="w"> </span>-I<span class="w"> </span>-m<span class="w"> </span>t3_sandbox.window<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--container<span class="w"> </span>podman<span class="w"> </span>my-project<span class="w"> </span>--port<span class="w"> </span><span class="m">3773</span>
+<p>Use Linux with uv, rootless Podman and a project with a root Debian or Ubuntu
+devcontainer. For the window you also need a local display and Chrome, Chromium
+or Edge. Set <code class="docutils literal notranslate"><span class="pre">T3_SANDBOX_BROWSER</span></code> to choose the executable.</p>
+<p>From the <strong>project directory</strong>, run:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>run<span class="w"> </span>--project<span class="w"> </span>/path/to/t3-sandbox<span class="w"> </span>t3-sandbox
 </pre></div>
 </div>
-<p>Keep <code class="docutils literal notranslate"><span class="pre">--container</span></code> on shared hosts. Without it, the window skips the check
-that the server belongs to your container. Set <code class="docutils literal notranslate"><span class="pre">T3_SANDBOX_BROWSER</span></code> to
-choose a browser executable.
-Clicked web links can open in your usual browser, so check where they lead.</p>
+<p>Review the devcontainer, especially host commands, mounts and builds, before
+approving. Declining stops the launch. There is no default image yet.</p>
+<p><strong>The shell is outside the jail.</strong> Anything you run there, including code an
+agent changed, has the container’s rights. The installed <code class="docutils literal notranslate"><span class="pre">claude</span></code>, <code class="docutils literal notranslate"><span class="pre">codex</span></code>,
+<code class="docutils literal notranslate"><span class="pre">pi</span></code> and <code class="docutils literal notranslate"><span class="pre">t3</span></code> commands run jailed. In the shell, run <code class="docutils literal notranslate"><span class="pre">t3</span></code> to start T3 Code
+in the background. Pair in the confined window using the terminal code.
+Keep the code and the container’s <code class="docutils literal notranslate"><span class="pre">/run/user/t3-sandbox/t3.log</span></code> private.
+Claude, Codex and Pi share the T3 jail and can access each other’s settings
+and logins. You may need to enable Pi in T3 Code’s settings too.</p>
+<p>Closing the window leaves T3 Code running. Run <code class="docutils literal notranslate"><span class="pre">t3</span></code> again to reopen it or
+<code class="docutils literal notranslate"><span class="pre">t3</span> <span class="pre">stop</span></code> to stop the shared server. A second launch opens another shell.
+The last shell asks before stopping T3 Code on exit. Ctrl-C or Ctrl-D at
+that prompt returns to the shell. Closing its terminal stops the server.
+The container stays available for reuse.</p>
+<p>Use these options with the same host command in the same project directory.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Option or command</p></th>
+<th class="head"><p>Effect</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--no-browser</span></code></p></td>
+<td><p>Skip display checks and automatic windows</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">window</span></code></p></td>
+<td><p>Open the running project’s confined window from the host</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--port</span> <span class="pre">3773</span></code></p></td>
+<td><p>Set the project port. Otherwise reuse the saved port or choose a free one</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--recreate</span></code></p></td>
+<td><p>Replace the container, keeping threads and worktrees</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">clean</span></code></p></td>
+<td><p>Remove the container, keeping threads and worktrees</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">clean</span> <span class="pre">--threads</span></code></p></td>
+<td><p>Also delete the T3 volume, including uncommitted worktrees, after confirmation. After plain <code class="docutils literal notranslate"><span class="pre">clean</span></code>, launch again first</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Close all project shells before recreating or cleaning. Both operations lose
+manual installs. The window checks that the project container owns the port.
+Clicked web links may open in your usual browser, so check where they lead.</p>
 <p>The window and tests come from <a class="reference external" href="https://github.com/DiamondLightSource/claude-sandbox">claude-sandbox</a>
 under Apache-2.0. You don’t need that package on the host.</p>
+<section id="shell-attachment">
+<h2>Shell attachment<a class="headerlink" href="#shell-attachment" title="Link to this heading">#</a></h2>
+<p>The launcher uses the inspected container ID and the approved override with
+<code class="docutils literal notranslate"><span class="pre">devcontainer</span> <span class="pre">exec</span></code> to apply the remote workspace, environment and shell probe.
+It follows your host <code class="docutils literal notranslate"><span class="pre">SHELL</span></code> for Bash, Zsh and Fish when installed, falling back
+to Bash. The <code class="docutils literal notranslate"><span class="pre">t3</span></code> function leaves the jail entry point on PATH. Arguments other
+than <code class="docutils literal notranslate"><span class="pre">stop</span></code> go to the jailed command.</p>
+<p>Each shell starts the merged <code class="docutils literal notranslate"><span class="pre">postAttachCommand</span></code> hooks in the background.
+They have no terminal input, their output is discarded and they have five
+minutes in total. Check these commands independently if setup is incomplete.
+T3 startup waits up to a minute for the readiness message. If the port was
+taken after launch, close the shells and relaunch with a different port.</p>
+<p>If the launcher was killed with <code class="docutils literal notranslate"><span class="pre">SIGKILL</span></code>, its server may still own the old
+port. Relaunch without <code class="docutils literal notranslate"><span class="pre">--port</span></code> and run <code class="docutils literal notranslate"><span class="pre">t3</span> <span class="pre">stop</span></code> in the new shell.
+If an orphan shell prevents last-shell shutdown, save your work, close all
+shells and use <code class="docutils literal notranslate"><span class="pre">--recreate</span></code>. This removes manual container installs.
+This stops the shared project server, so check with other shell users first.</p>
+<p>The pinned jail masks <code class="docutils literal notranslate"><span class="pre">/run/user</span></code> with a private filesystem. Keep that path
+out of workspace and jail write grants so agents cannot read pairing logs
+or attachment scripts under <code class="docutils literal notranslate"><span class="pre">/run/user/t3-sandbox</span></code>.</p>
+<p>Each shell can request a window by creating a marker in its private container
+directory. The host ignores its contents. A window opened automatically ends
+with the requesting terminal. Another shell can reopen it. Host <code class="docutils literal notranslate"><span class="pre">window</span></code> uses
+the same project and port profile and stays in the foreground until closed.
+Cleaning keeps the approval, saved port, browser profile and shared login.
+Volume deletion requires the recorded container to still exist.</p>
+</section>
 <section id="what-the-window-protects">
 <h2>What the window protects<a class="headerlink" href="#what-the-window-protects" title="Link to this heading">#</a></h2>
 <p>The browser has its own network namespace. It can reach the local T3 Code
@@ -521,6 +585,7 @@ removing it manually. Keep the inspection output private.</p>
   </div>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shell-attachment">Shell attachment</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-the-window-protects">What the window protects</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#provision-a-project-devcontainer">Provision a project devcontainer</a></li>
 </ul>
