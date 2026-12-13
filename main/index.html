@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>t3-sandbox &#8212; t3-sandbox 0.1.dev67+ga117cef8a documentation</title>
+    <title>t3-sandbox &#8212; t3-sandbox 0.1.dev71+gdd9b9e2ff documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=4d6fd185"></script>
+    <script src="_static/documentation_options.js?v=1fe7b950"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -509,7 +509,44 @@ and logins.</p>
 <p>The window, its link handling and their tests are adapted from
 <a class="reference external" href="https://github.com/DiamondLightSource/claude-sandbox">claude-sandbox</a>
 under Apache-2.0. You don’t need that package on the host.</p>
+<section id="share-t3-preferences">
+<h2>Share T3 preferences<a class="headerlink" href="#share-t3-preferences" title="Link to this heading">#</a></h2>
+<p>In the T3 window, check the appearance and theme you use. T3 Code 0.1.16
+keeps window choices in the browser. Enter them once in that project’s
+<strong>outer container shell</strong>, for example for Dark and Ocean.</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>t3<span class="w"> </span>preferences<span class="w"> </span>save<span class="w"> </span>dark<span class="w"> </span>ocean
+</pre></div>
+</div>
+<p>Use <code class="docutils literal notranslate"><span class="pre">light</span></code>, <code class="docutils literal notranslate"><span class="pre">dark</span></code> or <code class="docutils literal notranslate"><span class="pre">system</span></code> and one of <code class="docutils literal notranslate"><span class="pre">t3-code</span></code> (stock), <code class="docutils literal notranslate"><span class="pre">t3-chat</span></code>,
+<code class="docutils literal notranslate"><span class="pre">grove</span></code>, <code class="docutils literal notranslate"><span class="pre">ocean</span></code>, <code class="docutils literal notranslate"><span class="pre">ember</span></code>, <code class="docutils literal notranslate"><span class="pre">iris</span></code> or a published theme ID from <code class="docutils literal notranslate"><span class="pre">t3</span> <span class="pre">theme</span> <span class="pre">show</span></code>.
+Omit the theme to use the server’s selection. If the server already has
+both defaults, just run <code class="docutils literal notranslate"><span class="pre">t3</span> <span class="pre">preferences</span> <span class="pre">save</span></code>.</p>
+<p>The confined window blocks downloads. To use a theme exported elsewhere,
+put the trusted file in the project as <code class="docutils literal notranslate"><span class="pre">forest.json</span></code>, run
+<code class="docutils literal notranslate"><span class="pre">t3</span> <span class="pre">theme</span> <span class="pre">set</span> <span class="pre">./forest.json</span></code> in the outer shell, then <code class="docutils literal notranslate"><span class="pre">t3</span> <span class="pre">preferences</span> <span class="pre">save</span> <span class="pre">dark</span></code>.
+The filename supplies the ID. Up to 32 published palettes transfer (hex
+or OKLCH colours). CSS themes are unsupported. Images, syntax highlighting
+and collection metadata stay behind.</p>
+<p>In another project or image shell, run <code class="docutils literal notranslate"><span class="pre">t3</span></code>. If its server is running,
+run <code class="docutils literal notranslate"><span class="pre">t3</span> <span class="pre">stop</span></code> first. Each changed default applies once per browser profile.
+Later window changes stay local until the corresponding default changes.
+Local edits take precedence until you save them. Once published, matching
+server defaults, palettes and shortcuts follow later saves from any workspace.
+Each save replaces the shared selection. Omitted defaults with no server
+selection are dropped from the snapshot.</p>
+<p>Only an explicit save replaces <code class="docutils literal notranslate"><span class="pre">~/.config/terminal-config/.t3/preferences.json</span></code>
+(<code class="docutils literal notranslate"><span class="pre">/user-terminal-config/.t3/preferences.json</span></code> inside the container).
+Other agents can change it. Invalid or busy preferences produce a warning
+and T3 still starts. Move the file aside to stop updates. Private copies remain.</p>
+<p>Sharing includes simple shortcuts for toggling the sidebar, terminal, panels
+and diff, and choosing themes. Use F1–F12 or lowercase <code class="docutils literal notranslate"><span class="pre">mod</span></code>, <code class="docutils literal notranslate"><span class="pre">ctrl</span></code>, <code class="docutils literal notranslate"><span class="pre">alt</span></code>,
+<code class="docutils literal notranslate"><span class="pre">shift</span></code> or <code class="docutils literal notranslate"><span class="pre">meta</span></code> modifiers plus a letter or digit, e.g. <code class="docutils literal notranslate"><span class="pre">mod+alt+q</span></code>.
+Only unconditional, <code class="docutils literal notranslate"><span class="pre">terminalFocus</span></code>, <code class="docutils literal notranslate"><span class="pre">!terminalFocus</span></code> and <code class="docutils literal notranslate"><span class="pre">false</span></code> rules
+transfer. Conflicts with local or stock shortcuts are skipped with a warning.</p>
+<p>Browser-only palettes, separate light/dark themes, fonts, contrast, chat
+width, diff colours, custom commands, logins and workspace state stay local.</p>
 <p>Read the <a class="reference internal" href="threat-model.html"><span class="std std-doc">threat model</span></a> before approving a project.</p>
+</section>
 <section id="launcher-image">
 <h2>Launcher image<a class="headerlink" href="#launcher-image" title="Link to this heading">#</a></h2>
 <p>Before publication, build from a trusted launcher checkout.
@@ -751,6 +788,7 @@ if running, then <code class="docutils literal notranslate"><span class="pre">po
   </div>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#share-t3-preferences">Share T3 preferences</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#launcher-image">Launcher image</a><ul class="nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#git-in-image-mode">Git in image mode</a></li>
 </ul>

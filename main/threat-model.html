@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Threat model &#8212; t3-sandbox 0.1.dev67+ga117cef8a documentation</title>
+    <title>Threat model &#8212; t3-sandbox 0.1.dev71+gdd9b9e2ff documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=4d6fd185"></script>
+    <script src="_static/documentation_options.js?v=1fe7b950"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -520,6 +520,11 @@ Review changes independently before opening the checkout or running tools.</p></
 and settings. Changes can reach host tools using the same files. Shared
 caches, volumes and parent binds also connect projects. Keep credentials
 narrowly scoped and revoke them after suspected exposure.</p></li>
+<li><p>Other agents can edit <code class="docutils literal notranslate"><span class="pre">~/.config/terminal-config/.t3/preferences.json</span></code>.
+Before starting T3, an isolated Python helper running as container root
+outside the jail validates this untrusted file and copies allowed defaults
+into the private T3 volume. Agents can still change the look and shortcuts.
+Only <code class="docutils literal notranslate"><span class="pre">t3</span> <span class="pre">preferences</span> <span class="pre">save</span></code> writes back through the helper.</p></li>
 <li><p>A normal server stop removes the private pairing log. Crashes can leave
 it behind. Closing the window leaves the server running. <code class="docutils literal notranslate"><span class="pre">clean</span></code> removes
 the container but keeps threads, worktrees, caches, approvals, saved ports,
