@@ -1,4 +1,4 @@
-// Minimal, for developing t3-sandbox from its own prototype. The launcher adds
+// Develop with a trusted launcher installed outside the parent mount. The launcher adds
 // what the sandbox needs: the network, the devices, the logins and ~/.t3.
 {
     "name": "t3-sandbox",
@@ -9,7 +9,7 @@
         "UV_PYTHON_CACHE_DIR": "/cache/uv-python",
         "UV_PROJECT_ENVIRONMENT": "/cache/venv-for${localWorkspaceFolder}",
         "VIRTUAL_ENV": "/cache/venv-for${localWorkspaceFolder}",
-        "PATH": "/cache/venv-for${localWorkspaceFolder}/bin:${containerEnv:PATH}"
+        "PATH": "${containerEnv:PATH}:/cache/venv-for${localWorkspaceFolder}/bin"
     },
     "mounts": [
         {

@@ -1,9 +1,13 @@
-#!/bin/bash
+#!/bin/bash -p
 # Called by a shell function. A second executable named t3 would shadow the jail.
 run=/run/user/t3-sandbox
 real=/usr/local/bin/t3
 export CLAUDE_SANDBOX_T3_AGENTS="codex pi"
 [[ ${IS_SANDBOX:-} != 1 ]] || exec "$real" "$@"
+
+# Never resolve helper programs from a writable project or cache.
+user_path=$PATH
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 lock() {
     exec 9>"$run/lock" && flock -w 15 9 || exit 1
@@ -27,7 +31,7 @@ stop() {
         sleep .1
     done
     kill -KILL -- "-$group" 2>/dev/null
-    rm -f "$run/server"
+    rm -f "$run/server" "$run/t3.log"
 }
 
 start() {
@@ -50,7 +54,7 @@ start() {
         (umask 077; : > "$log") || return 1
         # Keep stdin open independently of any one terminal. When the jailed
         # command exits, terminate the rest of its private process group.
-        setsid bash -c '"$1" --port "$2" < <(tail -f /dev/null); kill -- -$$' \
+        setsid bash -p -c '"$1" --port "$2" < <(tail -f /dev/null); kill -- -$$' \
             t3-sandbox-server "$real" "$port" 9>&- </dev/null >"$log" 2>&1 &
         group=$!
         echo "$group $port" > "$run/server"
@@ -82,7 +86,7 @@ start() {
     done
     lock
     if running && [[ $group == "$started" ]]; then stop; fi
-    echo "T3 Code did not become ready. Check $log privately." >&2
+    echo "T3 Code did not become ready." >&2
     return 1
 }
 
@@ -192,10 +196,10 @@ RC
     echo "This shell is OUTSIDE the jail in the project's container."
     echo "claude, codex, pi and t3 run jailed. Run t3 to start T3 Code."
     # No terminal input or output for hooks, which may run indefinitely.
-    timeout -k 5 300 bash "$run/$id/attach" </dev/null >/dev/null 2>&1 &
+    PATH=$user_path /usr/bin/timeout -k 5 300 /bin/bash "$run/$id/attach" </dev/null >/dev/null 2>&1 &
     echo "$!" > "$run/$id/hook"
     while :; do
-        "$sh" "${args[@]}"
+        PATH=$user_path "$SHELL" "${args[@]}"
         lock
         if ! running || peers "$id"; then
             # Drop our registration before another exiting shell decides.

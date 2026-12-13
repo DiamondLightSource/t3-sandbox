@@ -150,14 +150,24 @@ cat >/dev/null
 
 @pytest.mark.parametrize("hangup", [False, True])
 def test_background(tmp_path: Path, helper: Path, hangup: bool) -> None:
-    env = dict(os.environ, HOME=str(tmp_path), IS_SANDBOX="0")
+    shadow = tmp_path / "bin"
+    shadow.mkdir()
+    for name in ("grep", "flock", "setsid", "sed", "timeout", "rm", "bash"):
+        tool = shadow / name
+        tool.write_text("#!/bin/sh\ntouch shadowed\nexit 1\n")
+        tool.chmod(0o700)
+    env = dict(
+        os.environ, HOME=str(tmp_path), IS_SANDBOX="0", PATH=f"{shadow}:/usr/bin:/bin"
+    )
     port = str(cli.choose_port(None, None, False))
 
     def open_shell() -> subprocess.Popen[bytes]:
         token = uuid4().hex
         folder = tmp_path / token
         folder.mkdir()
-        (folder / "attach").write_text("touch attached; sleep 90")
+        (folder / "attach").write_text(
+            '[[ $PATH == "$HOME/bin:"* ]] && touch attached; sleep 90'
+        )
         return subprocess.Popen(
             [str(helper), "_session", token, port, "bash", "1"],
             stdin=subprocess.PIPE,
@@ -181,7 +191,7 @@ def test_background(tmp_path: Path, helper: Path, hangup: bool) -> None:
         pytest.fail("helper did not reach expected state")
 
     with open_shell() as first, open_shell() as second:
-        send(first, b"umask 002; t3")
+        send(first, b'[[ $PATH == "$HOME/bin:"* ]] && touch shell-path; umask 002; t3')
         request = wait("*/window")
         assert (tmp_path / "attached").exists()
         assert (tmp_path / "inherited").read_text().strip() == "0002"
@@ -213,6 +223,9 @@ def test_background(tmp_path: Path, helper: Path, hangup: bool) -> None:
         send(second, b"exit\ny")
         second.communicate(timeout=12)
         assert not (tmp_path / "server").exists()
+        assert not (tmp_path / "t3.log").exists()
+        assert (tmp_path / "shell-path").exists()
+        assert not (tmp_path / "shadowed").exists()
 
 
 def test_time_wait_port() -> None:
