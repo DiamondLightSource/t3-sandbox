@@ -2,25 +2,40 @@
 # Run on a rootless Podman host. Never mount a checkout or real login.
 set -euo pipefail
 test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
+# Inspect the image before startup can seed the disposable login.
+# shellcheck disable=SC2016
+podman run --rm --network=none --entrypoint /bin/bash "${IMAGE:?}" -euc '
+    jq -es ". == [{}]" "$HOME/.claude.json" >/dev/null 2>&1 &&
+        test ! -e "$HOME/.claude/.credentials.json" &&
+        test ! -e "$HOME/.claude/backups" &&
+        ! compgen -G "$HOME/.claude.json.backup*" >/dev/null ||
+        { echo "Unexpected Claude identity or backup in image" >&2; exit 1; }
+'
+
 state=$(mktemp -d)
 trap 'rm -rf "$state"' EXIT
 mkdir -p "$state"/{project,login,cache,t3}
 
 run_image() {
+    # shellcheck disable=SC2016  # Check the current container on every start.
     podman run --rm -t --network=host --device /dev/net/tun \
         --security-opt label=disable --security-opt 'unmask=/proc/*' \
         -v "$state/login:/user-terminal-config" -v "$state/t3:/root/.t3" \
         -v "$state/cache:/cache" -v "$state/project:$state/project" \
-        -e EXPECTED_DIR="$state/project" -w "$state/project" "${IMAGE:?}" bash -euc "$1"
+        -e EXPECTED_DIR="$state/project" -w "$state/project" "$IMAGE" bash -euc '
+            ready=/run/t3-sandbox-ready
+            test "$(wc -l < "$ready")" -eq 1
+            started=$(cut -d " " -f 22 /proc/1/stat)
+            test "$(cat "$ready")" = "$(readlink /proc/self/ns/pid) $started"
+        '"$1"
 }
 
 # shellcheck disable=SC2016  # Expanded inside the container.
 run_image '
     fail() { echo "Image smoke failed: $*" >&2; exit 1; }
     test "$PWD" = "$EXPECTED_DIR"
-    test "$(cat /run/t3-sandbox-ready)" = "$(readlink /proc/self/ns/pid)" || fail "missing readiness marker"
     test "$(cat /proc/1/comm)" = tini || fail "expected tini as PID 1"
-    test "$(cat /usr/libexec/claude-sandbox/version)" = 5.4.0b4 || fail "expected claude-sandbox 5.4.0b4"
+    test "$(cat /usr/libexec/claude-sandbox/version)" = 5.4.0-beta.4 || fail "expected claude-sandbox 5.4.0-beta.4"
     test "$(cat /usr/libexec/claude-sandbox/t3-dist/.sandbox-version)" = 0.1.16 || fail "expected T3 0.1.16"
     test "$HOME/.claude.json" -ef /user-terminal-config/.claude.json
     jq -e "type == \"object\"" "$HOME/.claude.json" >/dev/null
@@ -72,6 +87,14 @@ cd "$state/project"
 mkdir .venv
 touch .venv/untouched
 run_image 'test -f /cache/venv/marker && test -f .venv/untouched'
+mv "$state/cache/venv" "$state/old-venv"
+echo keep > "$state/cache/venv"
+run_image 'test -f /cache/venv/pyvenv.cfg && grep -qx keep /cache/venv-recovery.*/venv'
+mv "$state/cache/venv" "$state/second-venv"
+mkdir "$state/cache/venv"
+touch "$state/cache/venv/keep"
+run_image 'test -f /cache/venv/pyvenv.cfg && test -f /cache/venv-recovery.*/venv/keep'
+touch "$state/cache/venv/marker"
 echo 3.12 >.python-version
 run_image 'python -c "import sys; assert sys.version_info[:2] == (3, 12)"'
 cat >pyproject.toml <<'TOML'
@@ -80,10 +103,11 @@ name = "image-check"
 version = "0"
 requires-python = "==3.13.*"
 TOML
-rm .python-version
+printf '3.12\n3.14\n' >.python-version
 # shellcheck disable=SC2016  # Expanded inside the container.
 run_image '
     python -c "import sys; assert sys.version_info[:2] == (3, 13)"
+    rm .python-version
     uv run --no-sync python -c "import sys; assert sys.prefix == \"/cache/venv\" and sys.version_info[:2] == (3, 13)"
     test ! -e /cache/venv/marker
     test -f .venv/untouched
@@ -107,9 +131,12 @@ PROBE
 echo 3.99 >.python-version
 # shellcheck disable=SC2016  # Expanded inside the container.
 run_image '
-    test "$(cat /run/t3-sandbox-ready)" = "$(readlink /proc/self/ns/pid)"
     python -c "import sys; assert sys.version_info[:2] == (3, 14)"
     # A failed reinitialisation must invalidate even a previously valid marker.
-    if VIRTUAL_ENV=/unsafe bash /usr/local/bin/t3-sandbox-start true; then exit 1; fi
+    mv /cache/venv /cache/original
+    ln -s "$PWD/.venv" /cache/venv
+    if bash /usr/local/bin/t3-sandbox-start true; then exit 1; fi
+    test -L /cache/venv
+    test -f .venv/untouched
     test ! -e /run/t3-sandbox-ready
 '

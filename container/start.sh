@@ -13,11 +13,11 @@ installer=(/usr/libexec/claude-sandbox/venv/bin/python -I -m claude_sandbox.inst
 # requires-python with --no-config, but needs an explicit version pin.
 pin=
 if [[ -f .python-version && ! -L .python-version ]]; then
-    version=$(head -c 128 .python-version)
-    if [[ $version =~ ^[[:space:]]*([0-9]+(\.[0-9]+){0,2})[[:space:]]*$ ]]; then
+    version=$(head -c 129 .python-version)
+    if [[ ${#version} -le 128 && $version =~ ^[[:space:]]*([0-9]+(\.[0-9]+){0,2})[[:space:]]*$ ]]; then
         pin=${BASH_REMATCH[1]}
     else
-        echo "t3-sandbox: ignoring non-numeric .python-version at startup" >&2
+        echo "t3-sandbox: ignoring .python-version, expected one numeric version" >&2
     fi
 fi
 
@@ -25,6 +25,14 @@ fi
 if [[ $VIRTUAL_ENV != /cache/venv || -L /cache || -L "$VIRTUAL_ENV" ]]; then
     echo "t3-sandbox: unsafe project environment path" >&2
     exit 1
+fi
+
+# uv refuses to clear a non-venv. Preserve unexpected cache contents.
+if [[ -e "$VIRTUAL_ENV" && ( ! -f "$VIRTUAL_ENV/pyvenv.cfg" ||
+    -L "$VIRTUAL_ENV/pyvenv.cfg" || -L "$VIRTUAL_ENV/bin" ) ]]; then
+    backup=$(mktemp -d /cache/venv-recovery.XXXXXXXX)
+    mv -T -- "$VIRTUAL_ENV" "$backup/venv"
+    echo "t3-sandbox: moved damaged environment to $backup/venv" >&2
 fi
 
 # Try a download only when the project interpreter is missing. Resolve it
@@ -48,5 +56,8 @@ fi
 
 # The launcher can reject a previous start's marker even before this script runs.
 namespace=$(readlink /proc/self/ns/pid)
-printf '%s\n' "$namespace" > "$ready"
+# PID 1 is tini, so its comm field contains no spaces.
+started=$(awk '{print $22}' /proc/1/stat)
+[[ $started =~ ^[0-9]+$ ]]
+printf '%s %s\n' "$namespace" "$started" > "$ready"
 exec "$@"

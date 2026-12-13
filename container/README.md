@@ -16,7 +16,8 @@ Only a passing native job confirms a working image. Both jobs require
 agent launches, all 27 sandbox checks per profile and a responding T3 server.
 
 The public sandbox install command probes namespaces during build. We use
-the 5.4.0b4 wheel's internal image bootstrap and runtime installer instead.
+the `5.4.0b4` wheel's internal image bootstrap and runtime installer instead.
+The installer stamps the upstream release name `5.4.0-beta.4` for the launcher.
 Review both paths, the wheel hash, binary locations and battery count on
 upgrades. There is no separate upstream compatibility guarantee.
 
@@ -25,11 +26,12 @@ upgrades. There is no separate upstream compatibility guarantee.
 - Keep the launcher on the host. Pin the released image by manifest digest.
   Set `overrideCommand: false` and keep the image entrypoint and sleep command.
   Tini reaps children and forwards stop signals to the process group.
-  Before running tools, wait with a timeout for the contents of
-  `/run/t3-sandbox-ready` to match `readlink /proc/self/ns/pid` inside the
-  running container. The entrypoint clears the marker on start and writes
-  it after namespace, login and Python setup. A file from a previous PID
-  namespace cannot signal readiness. Stop waiting if the container exits.
+  Wait with a timeout for `/run/t3-sandbox-ready`. Its single line contains
+  `readlink /proc/self/ns/pid`, a space and PID 1's start time in ticks
+  (field 22 of `/proc/1/stat`). Compare both inside the running container
+  before opening a shell or launching tools. Stop waiting if it exits.
+  Startup clears the marker and writes it after namespace, login and Python
+  setup. Checking both fields rejects stale markers after a restart.
 - Bind the checkout read-write at its canonical host path. Set both Podman's
   workdir and `workspaceFolder` to that path. Use the project's usual host
   network, TUN device, label disable and `unmask=/proc/*` options.
@@ -39,7 +41,9 @@ upgrades. There is no separate upstream compatibility guarantee.
 
 ## Python
 
-Startup selects a numeric `.python-version` first, then `requires-python`.
+Startup accepts a single numeric version in `.python-version`. It warns and
+ignores multiple versions on separate lines or non-numeric pins, letting
+uv select from `requires-python`.
 If the requested interpreter is unavailable, startup warns and uses bundled
 Python 3.14 so the shell opens. Project commands can still require the
 requested version. Interpreters under `/opt/uv-python` are read-only in the jail.
@@ -55,6 +59,12 @@ recreation, but downloaded interpreters live in the container. Startup may
 need to download them again. A change of interpreter, including fallback,
 replaces the cached venv and its packages. Run `uv sync` again afterwards.
 
+If `/cache/venv` is a file or a directory without `pyvenv.cfg`, startup moves
+it to `/cache/venv-recovery.XXXXXXXX/venv` and creates a new environment.
+Inspect the reported backup before removing it. Startup refuses a symlink
+at `/cache/venv`. With the container stopped, inspect the checkout's cache
+volume and move the link aside without following it, then restart.
+
 ## Release
 
 Before first use, configure `image-release` with required reviewers and select
@@ -69,3 +79,9 @@ when authenticated GHCR reports a missing manifest or repository. An existing
 tag or inconclusive lookup blocks publication. Keep other writers off this package.
 The registry check and push are separate operations. PR, main and ordinary
 tag pushes cannot publish. There is no floating image tag.
+
+Before pinning the release in the launcher, verify public access with
+`skopeo inspect --no-creds docker://ghcr.io/diamondlightsource/t3-sandbox:0.1.0`
+using the actual tag. A successful authenticated push does not confirm an
+anonymous pull. If the package is private, its owner must make it public
+and repeat the check.

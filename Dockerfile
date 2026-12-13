@@ -7,11 +7,15 @@ RUN uv python install --no-config --no-cache --no-bin 3.14
 
 # The public install command probes the build host. Use the wheel's image
 # bootstrap instead and check namespaces at every container start.
-ARG CLAUDE_SANDBOX_VERSION=5.4.0b4
+# PyPI uses PEP 440. The launcher checks the upstream release stamp.
+ARG SANDBOX_WHEEL_VERSION=5.4.0b4
+ARG CLAUDE_SANDBOX_VERSION=5.4.0-beta.4
 ARG T3_VERSION=0.1.16
-RUN echo "claude-sandbox==${CLAUDE_SANDBOX_VERSION} --hash=sha256:87056f53a327b1ff9d1700b5a90ec909ad8df69986de285b1c68a23b951f212a" \
+RUN echo "claude-sandbox==${SANDBOX_WHEEL_VERSION} --hash=sha256:87056f53a327b1ff9d1700b5a90ec909ad8df69986de285b1c68a23b951f212a" \
     | uv pip install --python 3.14 --no-cache --no-deps --require-hashes --target /opt/sandbox -r - \
     && WITH_T3=1 bash /opt/sandbox/claude_sandbox/tree/.devcontainer/claude-sandbox/install.sh --image-build \
+    && printf '{}\n' > "$HOME/.claude.json" \
+    && rm -rf "$HOME"/.claude.json.backup* "$HOME/.claude/backups" \
     && cd /usr/libexec/claude-sandbox \
     && test -x claude && test -x codex-dist/bin/codex && test -x pi-dist/pi \
     && test -x t3-dist/t3 && test "$(cat t3-dist/.sandbox-version)" = "$T3_VERSION" \
