@@ -2,7 +2,6 @@
 import argparse
 import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -568,7 +567,7 @@ def test_parent_image(
     monkeypatch.setattr(sys, "stdin", Terminal("no"))
     with pytest.raises(RefusalError, match="declined"):
         worktrees.setup_children(plan)
-    assert plan.override["containerEnv"] == {"T3_SANDBOX_MULTI": "1"}
+    assert "containerEnv" not in plan.override
     assert sum(m["target"] == "/root/.t3" for m in plan.mounts) == 1
     binds = [
         a.removeprefix("--volume=")
@@ -637,99 +636,26 @@ def test_parent_rejects_linked_sibling(project: Path, tmp_path: Path) -> None:
         image.image_plan(project, tmp_path, IMAGE)
 
 
-def test_multi_ready_requires_pinned_tools(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_unsearchable_child(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "t3-multi").touch()
-    (tmp_path / "t3-uv").touch(mode=0o755)
-    for status, expected in (("false", 1), ("true", 0)):
-        monkeypatch.setattr(container, "READY", f"{status} && true\n")
-        script = container._image_ready(True).replace(
-            "/usr/local/libexec", str(tmp_path)
-        )
-        assert subprocess.run(["sh", "-ec", script]).returncode == expected
+    data = project / "pgdata"
+    data.mkdir()
+    # Even root must exercise the same discovery path as an ordinary user.
+    (data / ".git").touch()
+    monkeypatch.setattr(os, "access", Mock(return_value=False))
+    plan = image.image_plan(project, tmp_path, IMAGE)
+    worktrees.setup_children(plan)
+    worktrees.check_registry(plan, [])
 
 
-def test_parent_uv(tmp_path: Path) -> None:
-    # Run the image wrapper against real uv with a disposable tools/cache root.
-    real = shutil.which("uv")
-    assert real
-    (tmp_path / "t3-uv").symlink_to(real)
-    marker = tmp_path / "t3-multi"
-    marker.touch()
-    wrapper = tmp_path / "uv"
-    source = Path(__file__).parents[1] / "container/uv"
-    wrapper.write_text(
-        source.read_text()
-        .replace("/usr/local/libexec", str(tmp_path))
-        .replace("/cache/", f"{tmp_path}/cache/")
-    )
-    wrapper.chmod(0o755)
-    env = {
-        "PATH": f"{tmp_path}:{os.environ['PATH']}",
-        "HOME": str(tmp_path),
-        "UV_CACHE_DIR": str(tmp_path / "cache/uv"),
-        "UV_OFFLINE": "1",
-        "UV_PROJECT_ENVIRONMENT": str(tmp_path / "cache/venv"),
-        "VIRTUAL_ENV": str(tmp_path / "cache/venv"),
-    }
-    for name in ("one", "two"):
-        repo = tmp_path / name
-        subprocess.run(["git", "init", "-q", str(repo)], env=env, check=True)
-        (repo / "pyproject.toml").write_text(f'[project]\nname="{name}"\nversion="0"\n')
-    probe = Path(__file__).with_name("uv-parent.sh")
-    subprocess.run(["sh", str(probe)], cwd=tmp_path, env=env, check=True)
-    for args in (["--directory", "two", "sync"], ["run", "--project=two", "python"]):
-        result = subprocess.run(
-            ["uv", *args], cwd=tmp_path, env=env, capture_output=True
-        )
-        assert result.returncode and b"cd into" in result.stderr
-    repo = tmp_path / "two"
-    # A nested sync must leave an inline script's cached dependencies alone.
-    overlay = tmp_path / "cache/uv/environments-v2/script"
-    subprocess.run(["uv", "venv", str(overlay)], cwd=repo, env=env, check=True)
-    subprocess.run(
-        [
-            "uv",
-            "pip",
-            "install",
-            "--python",
-            str(overlay / "bin/python"),
-            "only_two-1-py3-none-any.whl",
-        ],
-        cwd=repo,
-        env=env,
-        check=True,
-    )
-    subprocess.run(
-        ["uv", "sync"], cwd=repo, env=dict(env, VIRTUAL_ENV=str(overlay)), check=True
-    )
-    subprocess.run([overlay / "bin/python", "-I", "-c", "import only_two"], check=True)
-    for variable in ("UV_PROJECT_ENVIRONMENT", "VIRTUAL_ENV"):
-        custom = tmp_path / variable
-        selected = dict(env, **{variable: str(custom)})
-        if variable == "VIRTUAL_ENV":
-            subprocess.run(["uv", "venv", str(custom)], cwd=repo, env=env, check=True)
-        subprocess.run(["uv", "sync"], cwd=repo, env=selected, check=True)
-        assert (custom / "pyvenv.cfg").exists()
-        subprocess.run(
-            ["uv", "pip", "install", "only_two-1-py3-none-any.whl"],
-            cwd=repo,
-            env=selected,
-            check=True,
-        )
-        subprocess.run(
-            [custom / "bin/python", "-I", "-c", "import only_two"], check=True
-        )
-
-    # A clone with no pyproject.toml can still use pip without a host .venv.
-    plain = tmp_path / "plain"
-    subprocess.run(["git", "init", "-q", str(plain)], env=env, check=True)
-    subprocess.run(["uv", "venv"], cwd=plain, env=env, check=True)
-    subprocess.run(
-        ["uv", "pip", "install", str(repo / "only_two-1-py3-none-any.whl")],
-        cwd=plain,
-        env=env,
-        check=True,
-    )
-    assert not (plain / ".venv").exists()
+def test_child_lock_error_names_clone(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clone = project / "broken-clone"
+    subprocess.run(["git", "init", "-q", str(clone)], check=True)
+    (clone / ".git/worktrees/.t3-sandbox").mkdir(parents=True)
+    monkeypatch.setattr(sys, "stdin", Terminal("yes"))
+    monkeypatch.setattr(sys, "stdout", Terminal())
+    with pytest.raises(RefusalError, match="lock directory .*broken-clone"):
+        worktrees.setup_children(image.image_plan(project, tmp_path, IMAGE))

@@ -118,7 +118,9 @@ def _anchor(registry: Path, *, approved: bool = False) -> None:
     if _anchored(registry):
         return
     if anchor.is_symlink() or anchor.exists():
-        raise RefusalError("Unexpected Git worktrees lock directory")
+        raise RefusalError(
+            f"Unexpected Git worktrees lock directory {ascii(str(anchor))}"
+        )
     if not approved:
         if not sys.stdin.isatty() or not sys.stdout.isatty():
             raise RefusalError(
@@ -157,11 +159,9 @@ def _children(project: Path) -> dict[Path, str]:
         return {}
     children: dict[Path, str] = {}
     for child in sorted(project.iterdir()):
-        if child.is_symlink() or not child.is_dir():
+        if child.is_symlink() or not child.is_dir() or not os.access(child, os.X_OK):
             continue
         common = child / ".git"
-        if not os.access(child, os.X_OK):
-            raise RefusalError(f"Cannot search child folder {ascii(str(child))}")
         if not common.is_symlink() and not common.exists():
             continue
         if not common.is_symlink() and common.is_file():
@@ -191,9 +191,13 @@ def _children(project: Path) -> dict[Path, str]:
 def setup_children(plan: Plan) -> None:
     """Approve the whole writable parent before each creation or recreation."""
     project = plan.project
+    if (project / ".git").exists():
+        return
     children = _children(project)
-    if not children or set(children.values()) != _registry_names(plan):
+    if set(children.values()) != _registry_names(plan):
         raise RefusalError("Git repositories changed before approval")
+    if not children:
+        return
     missing: set[Path] = set()
 
     def snapshot() -> list[tuple[int, int]]:
@@ -231,6 +235,11 @@ def setup_children(plan: Plan) -> None:
         "Create missing .git/worktrees/.t3-sandbox/locked files and set missing "
         "local gc.pruneExpire to never to retain private work (uses more disk)."
     )
+    print(
+        "All clones share /cache/venv. uv sync can remove other projects' packages "
+        "and uv venv can write a host .venv. Set a separate UV_PROJECT_ENVIRONMENT "
+        "per project for uv sync and uv run."
+    )
     for common in children:
         print(
             ascii(common.parent.name),
@@ -254,11 +263,8 @@ def private_registry(plan: Plan, admin: Path | None) -> Plan:
     """Only these generated mounts may nest beneath approved workspace binds."""
     common = admin.parent.parent if admin else plan.project / ".git"
     if not common.is_dir():
-        children = _children(plan.project)
-        if children:
-            plan.override["containerEnv"] = {"T3_SANDBOX_MULTI": "1"}
-            for dot, name in children.items():
-                plan = _mount_registry(plan, dot, name, None)
+        for dot, name in _children(plan.project).items():
+            plan = _mount_registry(plan, dot, name, None)
         return plan
     _require_retention(common, admin)
     name = "t3-sandbox-git-" + project_key(plan.project, True)

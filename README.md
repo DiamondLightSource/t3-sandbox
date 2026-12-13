@@ -40,8 +40,9 @@ image” in `docs/index.md` for garbage collection precautions and local builds.
 You can also launch from a non-Git directory of trusted clones, such as
 `~/code`. One image server covers the entire writable directory. Review the
 batch Git setup prompt. Start `t3` from the parent so the jail can write to
-all clones, then `cd` into each clone for `uv sync` and `uv run`.
-See “Multiple repositories” in `docs/index.md` before adding more clones.
+all clones. **Python is shared.** `uv sync` can remove another clone's packages
+and `uv venv` can write to a host `.venv`. See “Multiple repositories” in
+`docs/index.md` for isolation with `UV_PROJECT_ENVIRONMENT` and discovery limits.
 
 Once the image beta is published, try it in a project without a devcontainer.
 

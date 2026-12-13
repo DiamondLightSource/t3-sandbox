@@ -43,15 +43,6 @@ command -v t3 && command -v claude-sandbox
 """
 
 
-def _image_ready(multi: bool) -> str:
-    if not multi:
-        return READY
-    return (
-        f"({READY}) && test -f /usr/local/libexec/t3-multi "
-        "&& test -x /usr/local/libexec/t3-uv"
-    )
-
-
 @dataclass(frozen=True)
 class Container:
     id: str
@@ -369,8 +360,7 @@ def _launch(
             check_inspection(plan, [data])
             stopped = not data["State"]["Running"]
             (folder / "checked").write_text(cid)
-    multi = plan.image and plan.override.get("containerEnv", {}).get("T3_SANDBOX_MULTI")
-    if multi and (not cid or recreate):
+    if plan.image and (not cid or recreate):
         setup_children(plan)
     if cid and recreate:
         podman("rm", "-f", "-t", "5", cid)
@@ -387,7 +377,7 @@ def _launch(
                 container.id,
                 "sh",
                 "-ec",
-                _image_ready(bool(multi)),
+                READY,
                 action="Checking pinned image tools",
             )
         else:

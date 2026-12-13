@@ -2,4 +2,3 @@
 !container/
 container/*
 !container/start.sh
-!container/uv

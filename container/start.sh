@@ -54,11 +54,6 @@ if [[ ! "$python" -ef "$VIRTUAL_ENV/bin/python" ]]; then
     uv venv "${options[@]}" --no-project --no-python-downloads --clear --python "$python" "$VIRTUAL_ENV"
 fi
 
-# The jail clears T3_SANDBOX_MULTI. Keep the mode beside the read-only uv tool.
-if [[ ${T3_SANDBOX_MULTI:-} == 1 ]]; then
-    install -m 0444 /dev/null /usr/local/libexec/t3-multi
-fi
-
 # The launcher can reject a previous start's marker even before this script runs.
 namespace=$(readlink /proc/self/ns/pid)
 # PID 1 is tini, so its comm field contains no spaces.

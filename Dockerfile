@@ -28,11 +28,6 @@ ENV UV_CACHE_DIR=/cache/uv \
     VIRTUAL_ENV=/cache/venv \
     PATH="${PATH}:/cache/venv/bin"
 
-COPY container/uv /usr/local/libexec/t3-uv-wrapper
-RUN uv_path="$(command -v uv)" \
-    && install "$uv_path" /usr/local/libexec/t3-uv \
-    && install /usr/local/libexec/t3-uv-wrapper "$uv_path"
-
 COPY container/start.sh /usr/local/bin/t3-sandbox-start
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/bin/bash", "/usr/local/bin/t3-sandbox-start"]
 CMD ["sleep", "infinity"]
