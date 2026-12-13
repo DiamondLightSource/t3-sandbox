@@ -1,0 +1,5 @@
+# Keep checkout-only agent instructions and editor configuration out of PyPI.
+prune .agents
+prune .claude
+prune .devcontainer
+prune .vscode

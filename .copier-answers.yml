@@ -1,0 +1,19 @@
+# Changes here will be overwritten by Copier
+_commit: 5.6.0
+_src_path: gh:DiamondLightSource/python-copier-template
+author_email: giles.knap@diamond.ac.uk
+author_name: Giles Knap
+component_lifecycle: experimental
+component_owner: group:default/controls
+component_type: application
+description: A confined browser window for T3 Code on Linux
+distribution_name: t3-sandbox
+docker: false
+docs_type: sphinx
+git_platform: github.com
+github_org: DiamondLightSource
+package_name: t3_sandbox
+pypi: true
+repo_name: t3-sandbox
+strict_typing: true
+type_checker: pyright

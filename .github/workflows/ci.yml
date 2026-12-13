@@ -2,36 +2,52 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+    tags:
+      - '*'
   pull_request:
+  merge_group:
 
 permissions:
   contents: read
 
 jobs:
+
+  lint:
+    uses: ./.github/workflows/_tox.yml
+    with:
+      tox: pre-commit,type-checking
+
   test:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: astral-sh/setup-uv@v6
-        with:
-          python-version: "3.11"
-      - run: uv sync --locked
-      - run: uv run ruff check
-      - run: uv run ruff format --check
-      - run: uv run pyright
-      - run: uv build
-      - name: Check rootless Podman and Chrome
-        run: |
-          command -v podman || sudo apt-get install -y podman
-          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
-          google-chrome --version
-      - name: Run all tests, including the confined browser
-        env:
-          JAIL_NETNS_REQUIRE: "1"
-        run: |
-          uv run pytest -rs --junitxml=results.xml
-          grep -q 'skipped="0"' results.xml
+    strategy:
+      matrix:
+        runs-on: ["ubuntu-24.04"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+      fail-fast: false
+    uses: ./.github/workflows/_test.yml
+    with:
+      runs-on: ${{ matrix.runs-on }}
+      python-version: ${{ matrix.python-version }}
+
+  docs:
+    uses: ./.github/workflows/_docs.yml
+    permissions:
+      contents: write
+
+  dist:
+    uses: ./.github/workflows/_dist.yml
+
+  pypi:
+    needs: [dist, test, docs, lint]
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/_pypi.yml
+    permissions:
+      id-token: write
+
+  release:
+    needs: [dist, test, docs, lint]
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/_release.yml
+    permissions:
+      contents: write
