@@ -3,9 +3,11 @@
 An unofficial beta for running [T3 Code](https://github.com/pingdotgg/t3code)
 in a project's devcontainer or a dedicated image. It is independent of T3 Code's authors.
 
-Use Linux with uv and rootless Podman. Project devcontainers must run as
-root on Debian or Ubuntu. For the window you also need a local display and Chrome, Chromium
-or Edge. Set `T3_SANDBOX_BROWSER` to choose the executable.
+Use Linux (amd64 or arm64) with Git, uv, rootless Podman, user namespaces
+and `/dev/net/tun`. Set your Git name and email. First use needs network
+access to download the devcontainer CLI. Project devcontainers must run as
+root on Debian or Ubuntu. For the window you also need a local display
+and Chrome, Chromium or Edge. Set `T3_SANDBOX_BROWSER` to choose the executable.
 
 **Use only trusted projects, images and agents.** Even in a standalone clone,
 agents can edit `.git` hooks and configuration that host Git or an IDE may
@@ -29,12 +31,20 @@ This installs from the package metadata without enforcing the development lockfi
 Review the devcontainer, especially host commands, mounts and builds, before
 approving. A missing, unsupported or declined configuration selects the
 launcher image. Use `--image` to skip project configuration altogether.
-**No image digest has been released yet.** Until then, pass a trusted local
-build's full ID with `--local-image ID` for any image launch, including fallback.
-In a trusted Git checkout, image mode requires
-`git config --local gc.pruneExpire never`. This retains objects needed by
-hidden worktrees and can increase disk usage. See “Launcher image” in
-`docs/index.md` for build instructions and garbage collection precautions.
+This checkout has **no pinned image**. For fallback, pass a trusted local
+image's full ID with `--local-image ID`. In a trusted Git checkout, image
+mode requires `git config --local gc.pruneExpire never`. This retains objects
+needed by hidden worktrees and can increase disk usage. Read “Launcher
+image” in `docs/index.md` for garbage collection precautions and local builds.
+
+Once the image beta is published, try it in a project without a devcontainer.
+
+```sh
+ref=ghcr.io/diamondlightsource/t3-sandbox:image-0.1.0b1
+podman pull "$ref" &&
+  image=$(podman image inspect --format '{{.Id}}' "$ref") &&
+  t3-sandbox --local-image "$image"
+```
 
 **The root shell and automatic lifecycle hooks are outside the jail.**
 Anything you run there, including code an agent changed, has the container's

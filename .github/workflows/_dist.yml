@@ -20,6 +20,12 @@ jobs:
           export SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct) &&
           uvx --from build pyproject-build
 
+      - name: Require distributions matching the Python release tag
+        if: github.ref_type == 'tag' && !startsWith(github.ref_name, 'image-')
+        run: |
+          test -f "dist/t3_sandbox-$GITHUB_REF_NAME.tar.gz"
+          test -f "dist/t3_sandbox-$GITHUB_REF_NAME-py3-none-any.whl"
+
       - name: Check distribution licence and notices
         run: |
           for file in LICENSE NOTICE; do

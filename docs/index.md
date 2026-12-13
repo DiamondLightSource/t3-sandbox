@@ -5,18 +5,20 @@ Read the [threat model](threat-model.md) before approving a project.
 
 ## Launcher image
 
-Build from a trusted checkout containing the runtime Dockerfile from #7.
+Before publication, build from a trusted launcher checkout.
 Use its immutable local ID. The launcher accepts no tags or project-supplied
-image settings for this mode.
+image settings for this mode. Read the [Git precautions](#git-in-image-mode)
+before opting in.
 
 ```sh
 podman build --ignorefile Dockerfile.dockerignore --target runtime -t localhost/t3-sandbox:test .
 image=$(podman image inspect --format '{{.Id}}' localhost/t3-sandbox:test)
-cd /path/to/project
-t3-sandbox --image --local-image "$image"
+cd /path/to/trusted/standalone/clone
+git config --local gc.pruneExpire never
+t3-sandbox --local-image "$image"
 ```
 
-Omit `--image` to try the project first. Answering no, a missing configuration
+Add `--image` to skip discovery. Answering no, a missing configuration
 or an unsupported project option selects the image. Invalid environment
 settings, engine endpoints and reserved jail variables (`CLAUDE_SANDBOX_*`,
 `IS_SANDBOX`, `IS_SANDBOX_AGENT`) stop discovery. The same applies to
