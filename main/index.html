@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>t3-sandbox &#8212; t3-sandbox 0.1.dev41+g8d192d52c documentation</title>
+    <title>t3-sandbox &#8212; t3-sandbox 0.1.dev45+gab566948b documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=765dda07"></script>
+    <script src="_static/documentation_options.js?v=89e50d64"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -401,16 +401,23 @@
   <section id="t3-sandbox">
 <h1>t3-sandbox<a class="headerlink" href="#t3-sandbox" title="Link to this heading">#</a></h1>
 <p>An unofficial beta for running <a class="reference external" href="https://github.com/pingdotgg/t3code">T3 Code</a>
-in a project’s devcontainer. It is independent of T3 Code’s authors.</p>
-<p>Use Linux with uv, rootless Podman and a project with a root Debian or Ubuntu
-devcontainer. For the window you also need a local display and Chrome, Chromium
+in a project’s devcontainer or a dedicated image. It is independent of T3 Code’s authors.</p>
+<p>Use Linux with uv and rootless Podman. Project devcontainers must run as
+root on Debian or Ubuntu. For the window you also need a local display and Chrome, Chromium
 or Edge. Set <code class="docutils literal notranslate"><span class="pre">T3_SANDBOX_BROWSER</span></code> to choose the executable.</p>
 <p>From the <strong>project directory</strong>, run:</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>run<span class="w"> </span>--project<span class="w"> </span>/path/to/t3-sandbox<span class="w"> </span>t3-sandbox
 </pre></div>
 </div>
 <p>Review the devcontainer, especially host commands, mounts and builds, before
-approving. Declining stops the launch. There is no default image yet.</p>
+approving. A missing, unsupported or declined configuration selects the
+launcher image. Use <code class="docutils literal notranslate"><span class="pre">--image</span></code> to skip project configuration altogether.
+<strong>No image digest has been released yet.</strong> Until then, pass a trusted local
+build’s full ID with <code class="docutils literal notranslate"><span class="pre">--local-image</span> <span class="pre">ID</span></code> for any image launch, including fallback.
+In a trusted Git checkout, image mode requires
+<code class="docutils literal notranslate"><span class="pre">git</span> <span class="pre">config</span> <span class="pre">--local</span> <span class="pre">gc.pruneExpire</span> <span class="pre">never</span></code>. This retains objects needed by
+hidden worktrees and can increase disk usage. See “Launcher image” in
+<code class="docutils literal notranslate"><span class="pre">docs/index.md</span></code> for build instructions and garbage collection precautions.</p>
 <p><strong>The shell is outside the jail.</strong> Anything you run there, including code an
 agent changed, has the container’s rights. The installed <code class="docutils literal notranslate"><span class="pre">claude</span></code>, <code class="docutils literal notranslate"><span class="pre">codex</span></code>,
 <code class="docutils literal notranslate"><span class="pre">pi</span></code> and <code class="docutils literal notranslate"><span class="pre">t3</span></code> commands run jailed. In the shell, run <code class="docutils literal notranslate"><span class="pre">t3</span></code> to start T3 Code
@@ -431,32 +438,108 @@ The container stays available for reuse.</p>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--no-browser</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--image</span></code></p></td>
+<td><p>Select image mode for a shell, <code class="docutils literal notranslate"><span class="pre">window</span></code> or <code class="docutils literal notranslate"><span class="pre">clean</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--no-browser</span></code></p></td>
 <td><p>Skip display checks and automatic windows</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">window</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">window</span></code></p></td>
 <td><p>Open the running project’s confined window from the host</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--port</span> <span class="pre">3773</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--port</span> <span class="pre">3773</span></code></p></td>
 <td><p>Set the project port. Otherwise reuse the saved port or choose a free one</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--recreate</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--recreate</span></code></p></td>
 <td><p>Replace the container, keeping threads and worktrees</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">clean</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">clean</span></code></p></td>
 <td><p>Remove the container, keeping threads and worktrees</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">clean</span> <span class="pre">--threads</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">clean</span> <span class="pre">--threads</span></code></p></td>
 <td><p>Also delete the T3 volume, including uncommitted worktrees, after confirmation. After plain <code class="docutils literal notranslate"><span class="pre">clean</span></code>, launch again first</p></td>
 </tr>
 </tbody>
 </table>
 </div>
+<p>Image and project containers have separate threads, worktrees and saved ports.
+Image recreation requires <code class="docutils literal notranslate"><span class="pre">--image</span> <span class="pre">--recreate</span></code>. Use unique Git branches across
+checkouts because image containers cannot see other worktree registrations.
+Use <code class="docutils literal notranslate"><span class="pre">window</span> <span class="pre">--image</span></code> and <code class="docutils literal notranslate"><span class="pre">clean</span> <span class="pre">--image</span></code> after an image fallback. Without
+<code class="docutils literal notranslate"><span class="pre">--image</span></code>, these commands always target project mode.</p>
 <p>Close all project shells before recreating or cleaning. Both operations lose
 manual installs. The window checks that the project container owns the port.
 Clicked web links may open in your usual browser, so check where they lead.</p>
 <p>The window and tests come from <a class="reference external" href="https://github.com/DiamondLightSource/claude-sandbox">claude-sandbox</a>
 under Apache-2.0. You don’t need that package on the host.</p>
+<section id="launcher-image">
+<h2>Launcher image<a class="headerlink" href="#launcher-image" title="Link to this heading">#</a></h2>
+<p>Build from a trusted checkout containing the runtime Dockerfile from #7.
+Use its immutable local ID. The launcher accepts no tags or project-supplied
+image settings for this mode.</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>podman<span class="w"> </span>build<span class="w"> </span>--ignorefile<span class="w"> </span>Dockerfile.dockerignore<span class="w"> </span>--target<span class="w"> </span>runtime<span class="w"> </span>-t<span class="w"> </span>localhost/t3-sandbox:test<span class="w"> </span>.
+<span class="nv">image</span><span class="o">=</span><span class="k">$(</span>podman<span class="w"> </span>image<span class="w"> </span>inspect<span class="w"> </span>--format<span class="w"> </span><span class="s1">'{{.Id}}'</span><span class="w"> </span>localhost/t3-sandbox:test<span class="k">)</span>
+<span class="nb">cd</span><span class="w"> </span>/path/to/project
+uv<span class="w"> </span>run<span class="w"> </span>--project<span class="w"> </span>/path/to/t3-sandbox<span class="w"> </span>t3-sandbox<span class="w"> </span>--image<span class="w"> </span>--local-image<span class="w"> </span><span class="s2">"</span><span class="nv">$image</span><span class="s2">"</span>
+</pre></div>
+</div>
+<p>Omit <code class="docutils literal notranslate"><span class="pre">--image</span></code> to try the project first. Answering no, a missing configuration
+or a pre-approval configuration refusal selects the image. Approval requires
+a terminal. A configuration read error or timeout stops the launch, as do
+build, inspection and startup failures. Use <code class="docutils literal notranslate"><span class="pre">--image</span></code> to skip discovery.
+The launcher generates a private configuration outside the checkout. Both
+the workspace and workdir use the canonical host path. Choose a folder
+outside system directories. The image entrypoint prepares logins and Python.
+Startup waits up to five minutes for a marker matching the current PID
+namespace and Tini start time.
+Set your host Git name and email before launching.</p>
+<p>Each image checkout keeps T3, Python cache and Git worktree registrations
+in separate volumes. Use <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> and <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">run</span> <span class="pre">python</span></code> in the shell. Recreation
+keeps the volumes but Python changes can replace the virtual environment.
+Specify <code class="docutils literal notranslate"><span class="pre">--image</span> <span class="pre">--recreate</span> <span class="pre">--local-image</span> <span class="pre">&quot;$image&quot;</span></code> to replace an image
+container. Automatic fallback stops on <code class="docutils literal notranslate"><span class="pre">--recreate</span></code>. Only
+<code class="docutils literal notranslate"><span class="pre">clean</span> <span class="pre">--image</span> <span class="pre">--threads</span></code> deletes T3 and its registrations. It retains the
+Python cache.</p>
+<section id="git-in-image-mode">
+<h3>Git in image mode<a class="headerlink" href="#git-in-image-mode" title="Link to this heading">#</a></h3>
+<p>Project devcontainers still take precedence, including in linked checkouts.
+Their workspace mappings and Git behaviour are unchanged.</p>
+<p>Before using image mode in a trusted Git checkout, opt in to retaining
+unreachable objects for the entire repository. The launcher checks this
+setting and never writes it. Non-Git folders need no Git configuration.</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>git<span class="w"> </span>config<span class="w"> </span>--local<span class="w"> </span>gc.pruneExpire<span class="w"> </span>never
+</pre></div>
+</div>
+<p>The host and containers share Git objects but cannot see each other’s
+private indexes or detached commits. Even automatic garbage collection
+could discard those objects. Retaining them uses more disk space. Keep
+the setting in effect across all worktrees, including while containers are
+stopped. <strong>Do not run manual garbage collection, prune objects, override
+the expiry or undo the setting until all private work is backed up.</strong>
+Commit important changes to uniquely named branches and back them up.
+Git cannot warn about a branch in use in a hidden checkout.</p>
+<p>In image mode the launcher hides host siblings under a private <code class="docutils literal notranslate"><span class="pre">.git/worktrees</span></code> volume
+so that <code class="docutils literal notranslate"><span class="pre">git</span> <span class="pre">worktree</span> <span class="pre">prune</span></code> on either side cannot remove unseen registrations.
+In a main checkout, approve creation of <code class="docutils literal notranslate"><span class="pre">.git/worktrees/.t3-sandbox/locked</span></code>
+once. This keeps host prune from removing an empty mount point. The marker
+has no HEAD or gitdir. Leave it in place while using the container.</p>
+<p>For a linked checkout, the launcher verifies absolute Git pointers in both
+directions and checks the host worktree list. Each launch asks before sharing
+the common <code class="docutils literal notranslate"><span class="pre">.git</span></code> directory and binding back just this checkout’s registration.
+<strong>Agents can change shared hooks, refs, Git configuration and the main index.</strong>
+Host Git commands can later run those hooks. Use a standalone clone if
+you cannot grant that access.</p>
+<p>Do not move or replace checkouts or Git metadata while containers use
+them. If you initialise Git in a running non-Git folder, set the retention
+policy and recreate the container before using worktrees.</p>
+<p>On a disposable rootless Podman host run
+<code class="docutils literal notranslate"><span class="pre">T3_TEST_IMAGE_ID=&quot;$image&quot;</span> <span class="pre">uv</span> <span class="pre">run</span> <span class="pre">--locked</span> <span class="pre">pytest</span> <span class="pre">tests/image_host.py</span></code> from
+the launcher checkout. The amd64 image job runs this after the smoke test.
+It checks pruning, garbage collection, staged edits across recreation and
+confirmed deletion of the T3 and registration volumes.
+Check actual T3 thread reopening separately in the window.</p>
+</section>
+</section>
 <section id="shell-attachment">
 <h2>Shell attachment<a class="headerlink" href="#shell-attachment" title="Link to this heading">#</a></h2>
 <p>The launcher uses the inspected container ID and the approved override with
@@ -599,6 +682,10 @@ removing it manually. Keep the inspection output private.</p>
   </div>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#launcher-image">Launcher image</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#git-in-image-mode">Git in image mode</a></li>
+</ul>
+</li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shell-attachment">Shell attachment</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-the-window-protects">What the window protects</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#provision-a-project-devcontainer">Provision a project devcontainer</a></li>
