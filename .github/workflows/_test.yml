@@ -45,7 +45,7 @@ jobs:
 
       - name: Exercise the pinned installer and project lifecycle with rootless Podman
         if: inputs.python-version == '3.11'
-        run: uv run --locked pytest tests/provision_host.py
+        run: uv run --locked tox -e tests -- --cov-append tests/provision_host.py
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7

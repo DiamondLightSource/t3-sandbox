@@ -56,7 +56,8 @@ creating or recreating a container. Reuse blocks builds.
 The launcher records approvals under `~/.local/state/t3-sandbox/approvals`.
 Unless there is a host command, it remembers explicit declines until the
 resolved configuration, devcontainer files or Dockerfile change. Remove the
-project's approval record to choose again.
+project's approval record to choose again. Declining a rebuild leaves any
+matching approval for ordinary reuse intact.
 
 Host initialization and builds can run before inspection. Only approve trusted
 commands, build contexts and Features. The CLI passes through a Podman adapter

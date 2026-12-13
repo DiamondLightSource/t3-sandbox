@@ -168,7 +168,8 @@ def approve(
     if fingerprint(plan) != digest:
         raise RefusalError("Devcontainer changed during approval")
     accepted = answer in ("y", "yes")
-    if accepted or (not host_command and answer in ("n", "no")):
+    # Declining a rebuild leaves an existing approval for reuse intact.
+    if accepted or (not host_command and previous != digest and answer in ("n", "no")):
         state.mkdir(mode=0o700, parents=True, exist_ok=True)
         with NamedTemporaryFile(dir=state, delete=False, mode="w") as temp:
             temp.write(digest if accepted else "declined " + digest)

@@ -7,6 +7,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import time
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
@@ -293,6 +294,12 @@ def _launch(
     building = (not cid or recreate) and any(
         plan.override.get(k) for k in ("dockerFile", "build", "features")
     )
+    if cid and recreate:
+        print(
+            "Recreation removes the existing container and its manual installs "
+            "before building. The T3 volume is kept.",
+            file=sys.stderr,
+        )
     approve(plan, building=building)
     if building:
         (folder / "build-approved").touch()

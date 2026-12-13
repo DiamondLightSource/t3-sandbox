@@ -1,18 +1,20 @@
 # pyright: reportPrivateUsage=false
 
 import fcntl
+import hashlib
 import json
 import os
 import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import time
 import urllib.error
 import urllib.request
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from unittest.mock import Mock
 
 import pytest
 
@@ -50,8 +52,8 @@ def test_build_approval(plan: Plan) -> None:
     with pytest.raises(RefusalError, match="declined"):
         approve(plan, building=True, terminal=Terminal("no"), output=output)
     assert output.getvalue().startswith("UNCHANGED")
-    with pytest.raises(RefusalError, match="Previously declined"):
-        approve(plan, building=True, terminal=Terminal("yes"))
+    approve(plan, terminal=StringIO())
+    approve(plan, building=True, terminal=Terminal("yes"))
 
 
 def test_gate(plan: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -97,7 +99,12 @@ def test_gate(plan: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     ):
         with pytest.raises(RefusalError):
             engine.guarded(tmp_path, args)
+    (tmp_path / "build-approved").touch()
     for args in (
+        ["pull", "example"],
+        ["buildx", "version"],
+        ["build", "."],
+        ["inspect", CID],
         ["start", CID],
         ["exec", "-i", "-u", "root", CID, "/bin/sh"],
         ["exec", "-i", "-t", "-u", "root", "-w", "/", CID, "/bin/sh"],
@@ -268,6 +275,20 @@ def test_install_rechecks_preserved_binary(monkeypatch: pytest.MonkeyPatch) -> N
     ]
 
 
+def test_installer_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
+    podman = Mock(return_value="ready")
+    monkeypatch.setattr(container, "podman", podman)
+    container._install(CID)
+    podman.assert_called_once()
+    podman.return_value = None
+    with pytest.raises(RefusalError, match="apt-get"):
+        container._install(CID)
+    podman.side_effect = [None, "apt-get", None]
+    monkeypatch.setattr(shutil, "which", Mock(return_value=None))
+    with pytest.raises(RefusalError, match="Missing host uv"):
+        container._install(CID)
+
+
 def test_bad_cache(plan: Plan, tmp_path: Path) -> None:
     cache = Path.home() / ".cache/t3-sandbox"
     cache.mkdir(parents=True)
@@ -278,8 +299,8 @@ def test_bad_cache(plan: Plan, tmp_path: Path) -> None:
 
 def test_reuse_and_build_approval(
     plan: Plan,
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     folder = plan.project / ".devcontainer"
     folder.mkdir()
@@ -287,18 +308,22 @@ def test_reuse_and_build_approval(
     dockerfile.write_text("FROM example")
     config: Config = {"build": {"dockerfile": ".devcontainer/Dockerfile"}}
     plan.file.write_text(json.dumps(config))
-    record = tmp_path / (project_key(plan.project) + ".container")
     builds: list[bool] = []
+    removals: list[str] = []
 
     def podman(*args: str) -> str:
-        assert args[0] in ("ps", "rm")
-        return CID if record.exists() else ""
+        if args[0] == "info":
+            return "true"
+        if args[0] == "rm":
+            removals.append(args[-1])
+        return CID if builds else ""
 
     def inspect(*args: object) -> Config:
         return {"State": {"Running": True}}
 
-    def skip(*args: object) -> None:
-        pass
+    def read(project: Path, cli: list[str]) -> Plan:
+        resolved = dict(config, remoteEnv={"DISPLAY": os.environ["DISPLAY"]})
+        return prepare(project, plan.file, resolved)
 
     def up(
         cli: list[str], current: Plan, private: Path, timeout: float
@@ -315,32 +340,34 @@ def test_reuse_and_build_approval(
             dockerfile.write_text("FROM changed")
         return container.Container(CID, "/workspaces/project")
 
+    monkeypatch.setattr(os, "getuid", lambda: 1000)
+    monkeypatch.setattr(container, "devcontainer", Mock(return_value=[]))
+    monkeypatch.setattr(container, "read_config", read)
     monkeypatch.setattr(container, "podman", podman)
     monkeypatch.setattr(container, "inspect", inspect)
-    monkeypatch.setattr(container, "check_inspection", skip)
     monkeypatch.setattr(container, "_up", up)
-    monkeypatch.setattr(container, "_install", skip)
-    monkeypatch.setattr(container, "_identity", skip)
+    for name in ("check_inspection", "_install", "_identity"):
+        monkeypatch.setattr(container, name, Mock())
 
-    def launch(display: str, *, recreate: bool = False, tty: bool = True) -> None:
-        current = prepare(
-            plan.project, plan.file, dict(config, remoteEnv={"DISPLAY": display})
-        )
-        monkeypatch.setattr(sys, "stdin", Terminal("yes") if tty else StringIO())
-        with TemporaryDirectory(dir=tmp_path) as private:
-            container._launch(current, [], Path(private), recreate, 5)
+    def launch(display: str, *, recreate: bool = False, answer: str = "yes") -> None:
+        monkeypatch.setenv("DISPLAY", display)
+        monkeypatch.setattr(sys, "stdin", Terminal(answer) if answer else StringIO())
+        assert container.provision(plan.project, recreate=recreate).id == CID
 
     launch(":1")
     # Generated files and session changes still invalidate approval.
     with pytest.raises(RefusalError, match="terminal"):
-        launch(":1", tty=False)
+        launch(":1", answer="")
     launch(":1")
     with pytest.raises(RefusalError, match="terminal"):
-        launch(":2", tty=False)
+        launch(":2", answer="")
     launch(":2")
-    launch(":2", tty=False)
+    with pytest.raises(RefusalError, match="declined"):
+        launch(":2", recreate=True, answer="no")
+    assert "manual installs" in capsys.readouterr().err
+    launch(":2", answer="")
     with pytest.raises(RefusalError, match="terminal"):
-        launch(":2", recreate=True, tty=False)
+        launch(":2", recreate=True, answer="")
     with pytest.raises(RefusalError, match="Recreate"):
         launch(":2")
     launch(":2", recreate=True)
@@ -349,6 +376,7 @@ def test_reuse_and_build_approval(
     with pytest.raises(RefusalError, match="Recreate"):
         launch(":2")
     assert builds == [True, False, False, False, True]
+    assert removals == [CID]
 
 
 @pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGTERM])
@@ -388,16 +416,23 @@ with (folder / "lock").open("w") as lock:
 
 
 @pytest.mark.parametrize(
-    "marker,phase", [("build", "image build"), ("exec", "lifecycle hooks")]
+    "marker,phase,hint",
+    [
+        ("build", "image build", "Dockerfile"),
+        ("exec", "lifecycle hooks", "postStartCommand"),
+        ("start", "container start", "entrypoint"),
+        ("pull", "image pull", "registry access"),
+    ],
 )
-def test_stage_error(plan: Plan, tmp_path: Path, marker: str, phase: str) -> None:
+def test_stage_error(
+    plan: Plan, tmp_path: Path, marker: str, phase: str, hint: str
+) -> None:
     (tmp_path / marker).touch()
     message = "postStartCommand"  # Also appears in metadata before setup runs.
     script = f"import sys; print('sensitive {message}'); sys.exit('sensitive')"
     with pytest.raises(RefusalError, match=phase) as failure:
         container._up([sys.executable, "-c", script], plan, tmp_path, 5)
     assert "sensitive" not in str(failure.value)
-    hint = "postStartCommand" if marker == "exec" else "Dockerfile"
     assert hint in str(failure.value)
 
 
@@ -456,11 +491,25 @@ def test_recreate_rechecks_after_removal(
         container._launch(plan, [], tmp_path / "private", True, 5)
 
 
-def test_create_failure_hint(plan: Plan, tmp_path: Path) -> None:
-    (tmp_path / "create").touch()
-    (tmp_path / "refusal").write_text("Podman create failed (exit 125)")
-    with pytest.raises(RefusalError, match="Podman create failed.*bind sources"):
-        container._up([sys.executable, "-c", "exit(1)"], plan, tmp_path, 5)
+def test_create_failure_hint(
+    plan: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Exercise the real adapter, including its private refusal channel.
+    stub = tmp_path / "bin/podman"
+    stub.parent.mkdir()
+    stub.write_text("#!/bin/sh\necho sensitive >&2\nexit 125\n")
+    stub.chmod(0o700)
+    monkeypatch.setenv("PATH", str(stub.parent))
+    script = f"""
+import subprocess, sys
+adapter = sys.argv[sys.argv.index("--docker-path") + 1]
+sys.exit(subprocess.call([adapter, *{engine.RUN!r}, "example"]))
+"""
+    with pytest.raises(
+        RefusalError, match="Podman create failed.*bind sources"
+    ) as error:
+        container._up([sys.executable, "-c", script], plan, tmp_path, 5)
+    assert "sensitive" not in str(error.value)
 
 
 def test_skip_attach_and_frozen_lock(plan: Plan, tmp_path: Path) -> None:
@@ -496,3 +545,77 @@ def test_download_failure(
     with pytest.raises(RefusalError, match="Cannot download") as failure:
         tools.devcontainer(tmp_path)
     assert "sensitive" not in str(failure.value)
+
+
+def test_cli_cache_and_extraction(
+    plan: Plan, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A small offline npm archive exercises download, verification and real Node.
+    script = b'console.log(JSON.stringify({configuration:{image:"example"}}))'
+    data = BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        entry = tarfile.TarInfo("package/dist/spec-node/devContainersSpecCLI.js")
+        entry.size = len(script)
+        archive.addfile(entry, BytesIO(script))
+    downloads: list[str] = []
+
+    def download(url: str, **kwargs: object) -> BytesIO:
+        downloads.append(url)
+        return BytesIO(data.getvalue())
+
+    monkeypatch.setattr(urllib.request, "urlopen", download)
+    monkeypatch.setattr(tools, "SHA256", hashlib.sha256(data.getvalue()).hexdigest())
+    for name in ("cold", "warm"):
+        private = tmp_path / name
+        private.mkdir()
+        cli = tools.devcontainer(private)
+        assert container.read_config(plan.project, cli) == plan
+    assert downloads == [
+        f"https://registry.npmjs.org/@devcontainers/cli/-/cli-{tools.CLI}.tgz"
+    ]
+
+
+def test_identity_only_fills_gaps(plan: Plan, monkeypatch: pytest.MonkeyPatch) -> None:
+    subprocess.run(["git", "init", "-q", str(plan.project)], check=True)
+    subprocess.run(
+        ["git", "-C", str(plan.project), "config", "user.email", "dev@example.invalid"],
+        check=True,
+    )
+    podman = Mock(side_effect=["Configured", None, ""])
+    monkeypatch.setattr(container, "podman", podman)
+    container._identity(CID, plan.project)
+    assert podman.call_count == 3
+    podman.assert_called_with(
+        "exec", CID, "git", "config", "--global", "user.email", "dev@example.invalid"
+    )
+
+
+def test_inspect_requires_identity(plan: Plan, monkeypatch: pytest.MonkeyPatch) -> None:
+    data = {"Id": CID, "Config": {"Labels": {engine.LABEL: str(plan.project)}}}
+    podman = Mock(return_value=json.dumps([data]))
+    monkeypatch.setattr(engine, "podman", podman)
+    assert engine.inspect(CID, plan.project) == data
+    with pytest.raises(RefusalError, match="identity"):
+        engine.inspect(CID, plan.project.parent)
+    with pytest.raises(RefusalError, match="full Podman"):
+        engine.inspect(CID[:12], plan.project)
+    for report in ("invalid", "[]", json.dumps([data, data])):
+        podman.return_value = report
+        with pytest.raises(RefusalError, match="identity"):
+            engine.inspect(CID, plan.project)
+
+
+def test_project_lock(plan: Plan, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "getuid", lambda: 1000)
+
+    info = Mock(return_value="false")
+    monkeypatch.setattr(container, "podman", info)
+    with pytest.raises(RefusalError, match="rootless"):
+        container.provision(plan.project)
+    info.return_value = "true"
+    state = Path.home() / ".local/state/t3-sandbox/approvals"
+    state.mkdir(parents=True)
+    with (state / (project_key(plan.project) + ".lock")).open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with pytest.raises(RefusalError, match="already being provisioned"):
+            container.provision(plan.project)
