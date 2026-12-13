@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>t3-sandbox &#8212; t3-sandbox 0.1.dev63+ge9f6ee6ef documentation</title>
+    <title>t3-sandbox &#8212; t3-sandbox 0.1.dev65+g056760bb7 documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=b67f0e47"></script>
+    <script src="_static/documentation_options.js?v=a2af6e1b"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -416,9 +416,11 @@
 <h1>t3-sandbox<a class="headerlink" href="#t3-sandbox" title="Link to this heading">#</a></h1>
 <p>An unofficial beta for running <a class="reference external" href="https://github.com/pingdotgg/t3code">T3 Code</a>
 in a project’s devcontainer or a dedicated image. It is independent of T3 Code’s authors.</p>
-<p>Use Linux with uv and rootless Podman. Project devcontainers must run as
-root on Debian or Ubuntu. For the window you also need a local display and Chrome, Chromium
-or Edge. Set <code class="docutils literal notranslate"><span class="pre">T3_SANDBOX_BROWSER</span></code> to choose the executable.</p>
+<p>Use Linux (amd64 or arm64) with Git, uv, rootless Podman, user namespaces
+and <code class="docutils literal notranslate"><span class="pre">/dev/net/tun</span></code>. Set your Git name and email. First use needs network
+access to download the devcontainer CLI. Project devcontainers must run as
+root on Debian or Ubuntu. For the window you also need a local display
+and Chrome, Chromium or Edge. Set <code class="docutils literal notranslate"><span class="pre">T3_SANDBOX_BROWSER</span></code> to choose the executable.</p>
 <p><strong>Use only trusted projects, images and agents.</strong> Even in a standalone clone,
 agents can edit <code class="docutils literal notranslate"><span class="pre">.git</span></code> hooks and configuration that host Git or an IDE may
 later execute. All projects and agents share writable login and startup
@@ -437,12 +439,18 @@ This installs from the package metadata without enforcing the development lockfi
 <p>Review the devcontainer, especially host commands, mounts and builds, before
 approving. A missing, unsupported or declined configuration selects the
 launcher image. Use <code class="docutils literal notranslate"><span class="pre">--image</span></code> to skip project configuration altogether.
-<strong>No image digest has been released yet.</strong> Until then, pass a trusted local
-build’s full ID with <code class="docutils literal notranslate"><span class="pre">--local-image</span> <span class="pre">ID</span></code> for any image launch, including fallback.
-In a trusted Git checkout, image mode requires
-<code class="docutils literal notranslate"><span class="pre">git</span> <span class="pre">config</span> <span class="pre">--local</span> <span class="pre">gc.pruneExpire</span> <span class="pre">never</span></code>. This retains objects needed by
-hidden worktrees and can increase disk usage. See “Launcher image” in
-<code class="docutils literal notranslate"><span class="pre">docs/index.md</span></code> for build instructions and garbage collection precautions.</p>
+This checkout has <strong>no pinned image</strong>. For fallback, pass a trusted local
+image’s full ID with <code class="docutils literal notranslate"><span class="pre">--local-image</span> <span class="pre">ID</span></code>. In a trusted Git checkout, image
+mode requires <code class="docutils literal notranslate"><span class="pre">git</span> <span class="pre">config</span> <span class="pre">--local</span> <span class="pre">gc.pruneExpire</span> <span class="pre">never</span></code>. This retains objects
+needed by hidden worktrees and can increase disk usage. Read “Launcher
+image” in <code class="docutils literal notranslate"><span class="pre">docs/index.md</span></code> for garbage collection precautions and local builds.</p>
+<p>Once the image beta is published, try it in a project without a devcontainer.</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span><span class="nv">ref</span><span class="o">=</span>ghcr.io/diamondlightsource/t3-sandbox:image-0.1.0b1
+podman<span class="w"> </span>pull<span class="w"> </span><span class="s2">"</span><span class="nv">$ref</span><span class="s2">"</span><span class="w"> </span><span class="o">&amp;&amp;</span>
+<span class="w">  </span><span class="nv">image</span><span class="o">=</span><span class="k">$(</span>podman<span class="w"> </span>image<span class="w"> </span>inspect<span class="w"> </span>--format<span class="w"> </span><span class="s1">'{{.Id}}'</span><span class="w"> </span><span class="s2">"</span><span class="nv">$ref</span><span class="s2">"</span><span class="k">)</span><span class="w"> </span><span class="o">&amp;&amp;</span>
+<span class="w">  </span>t3-sandbox<span class="w"> </span>--local-image<span class="w"> </span><span class="s2">"</span><span class="nv">$image</span><span class="s2">"</span>
+</pre></div>
+</div>
 <p><strong>The root shell and automatic lifecycle hooks are outside the jail.</strong>
 Anything you run there, including code an agent changed, has the container’s
 rights. The installed <code class="docutils literal notranslate"><span class="pre">claude</span></code>, <code class="docutils literal notranslate"><span class="pre">codex</span></code>, <code class="docutils literal notranslate"><span class="pre">pi</span></code> and <code class="docutils literal notranslate"><span class="pre">t3</span></code> commands run jailed.
@@ -503,16 +511,18 @@ under Apache-2.0. You don’t need that package on the host.</p>
 <p>Read the <a class="reference internal" href="threat-model.html"><span class="std std-doc">threat model</span></a> before approving a project.</p>
 <section id="launcher-image">
 <h2>Launcher image<a class="headerlink" href="#launcher-image" title="Link to this heading">#</a></h2>
-<p>Build from a trusted checkout containing the runtime Dockerfile from #7.
+<p>Before publication, build from a trusted launcher checkout.
 Use its immutable local ID. The launcher accepts no tags or project-supplied
-image settings for this mode.</p>
+image settings for this mode. Read the <a class="reference internal" href="#git-in-image-mode"><span class="xref myst">Git precautions</span></a>
+before opting in.</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>podman<span class="w"> </span>build<span class="w"> </span>--ignorefile<span class="w"> </span>Dockerfile.dockerignore<span class="w"> </span>--target<span class="w"> </span>runtime<span class="w"> </span>-t<span class="w"> </span>localhost/t3-sandbox:test<span class="w"> </span>.
 <span class="nv">image</span><span class="o">=</span><span class="k">$(</span>podman<span class="w"> </span>image<span class="w"> </span>inspect<span class="w"> </span>--format<span class="w"> </span><span class="s1">'{{.Id}}'</span><span class="w"> </span>localhost/t3-sandbox:test<span class="k">)</span>
-<span class="nb">cd</span><span class="w"> </span>/path/to/project
-t3-sandbox<span class="w"> </span>--image<span class="w"> </span>--local-image<span class="w"> </span><span class="s2">"</span><span class="nv">$image</span><span class="s2">"</span>
+<span class="nb">cd</span><span class="w"> </span>/path/to/trusted/standalone/clone
+git<span class="w"> </span>config<span class="w"> </span>--local<span class="w"> </span>gc.pruneExpire<span class="w"> </span>never
+t3-sandbox<span class="w"> </span>--local-image<span class="w"> </span><span class="s2">"</span><span class="nv">$image</span><span class="s2">"</span>
 </pre></div>
 </div>
-<p>Omit <code class="docutils literal notranslate"><span class="pre">--image</span></code> to try the project first. Answering no, a missing configuration
+<p>Add <code class="docutils literal notranslate"><span class="pre">--image</span></code> to skip discovery. Answering no, a missing configuration
 or an unsupported project option selects the image. Invalid environment
 settings, engine endpoints and reserved jail variables (<code class="docutils literal notranslate"><span class="pre">CLAUDE_SANDBOX_*</span></code>,
 <code class="docutils literal notranslate"><span class="pre">IS_SANDBOX</span></code>, <code class="docutils literal notranslate"><span class="pre">IS_SANDBOX_AGENT</span></code>) stop discovery. The same applies to

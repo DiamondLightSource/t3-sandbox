@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Default image &#8212; t3-sandbox 0.1.dev63+ge9f6ee6ef documentation</title>
+    <title>Default image &#8212; t3-sandbox 0.1.dev65+g056760bb7 documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=b67f0e47"></script>
+    <script src="_static/documentation_options.js?v=a2af6e1b"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -516,22 +516,36 @@ volume and move the link aside without following it, then restart.</p>
 </section>
 <section id="release">
 <h2>Release<a class="headerlink" href="#release" title="Link to this heading">#</a></h2>
-<p>Before first use, configure <code class="docutils literal notranslate"><span class="pre">image-release</span></code> with required reviewers and select
-deployment rules for version <strong>tags only</strong>, for example <code class="docutils literal notranslate"><span class="pre">*.*.*</span></code>. Dispatch
-<strong>Default image</strong> on a published release with
-<code class="docutils literal notranslate"><span class="pre">gh</span> <span class="pre">workflow</span> <span class="pre">run</span> <span class="pre">image.yml</span> <span class="pre">--ref</span> <span class="pre">0.1.0</span></code>, substituting the release tag.</p>
-<p>After both native jobs pass, the workflow checks the protection rules, run
-approval and release commit. It serializes publication per tag and pushes
-the tested archives to <code class="docutils literal notranslate"><span class="pre">ghcr.io/diamondlightsource/t3-sandbox:&lt;tag&gt;</span></code> only
-when authenticated GHCR reports a missing manifest or repository. An existing
-tag or inconclusive lookup blocks publication. Keep other writers off this package.
-The registry check and push are separate operations. PR, main and ordinary
-tag pushes cannot publish. There is no floating image tag.</p>
-<p>Before pinning the release in the launcher, verify public access with
-<code class="docutils literal notranslate"><span class="pre">skopeo</span> <span class="pre">inspect</span> <span class="pre">--no-creds</span> <span class="pre">docker://ghcr.io/diamondlightsource/t3-sandbox:0.1.0</span></code>
-using the actual tag. A successful authenticated push does not confirm an
-anonymous pull. If the package is private, its owner must make it public
-and repeat the check.</p>
+<ol class="arabic simple">
+<li><p>The repository owner enables Pages from the root of <code class="docutils literal notranslate"><span class="pre">gh-pages</span></code> and
+protects the <code class="docutils literal notranslate"><span class="pre">image-release</span></code> environment with required reviewers and
+<strong>tag-only</strong> deployment rules matching <code class="docutils literal notranslate"><span class="pre">image-*</span></code>. Protect release tags.</p></li>
+<li><p>Tag the reviewed commit <code class="docutils literal notranslate"><span class="pre">image-0.1.0b1</span></code>. Wait for CI and the published
+GitHub prerelease with <code class="docutils literal notranslate"><span class="pre">docs.zip</span></code>. This tag never publishes to PyPI.
+Run <code class="docutils literal notranslate"><span class="pre">gh</span> <span class="pre">workflow</span> <span class="pre">run</span> <span class="pre">image.yml</span> <span class="pre">--ref</span> <span class="pre">image-0.1.0b1</span></code> and approve the
+deployment after both native builds and tests pass.</p></li>
+<li><p>Make the GHCR package public and verify anonymous access, both platforms
+and the index digest before pinning it in the launcher.</p></li>
+</ol>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span><span class="nv">image</span><span class="o">=</span>ghcr.io/diamondlightsource/t3-sandbox:image-0.1.0b1
+skopeo<span class="w"> </span>inspect<span class="w"> </span>--no-creds<span class="w"> </span>--raw<span class="w"> </span><span class="s2">"docker://</span><span class="nv">$image</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="w"> </span>index.json<span class="w"> </span><span class="o">&amp;&amp;</span>
+<span class="w">  </span>jq<span class="w"> </span>-e<span class="w"> </span><span class="s1">'[.manifests[].platform.architecture] | sort == ["amd64","arm64"]'</span><span class="w"> </span>index.json<span class="w"> </span><span class="o">&amp;&amp;</span>
+<span class="w">  </span>skopeo<span class="w"> </span>manifest-digest<span class="w"> </span>index.json
+podman<span class="w"> </span>pull<span class="w"> </span><span class="s2">"</span><span class="nv">$image</span><span class="s2">"</span>
+</pre></div>
+</div>
+<p>Only manual dispatch on a published image tag can push. The workflow checks
+approval, environment protections and the release commit, then publishes
+the tested archives under that same tag. An existing tag or inconclusive
+registry lookup blocks publication. Keep other writers off this package
+because the check and push are separate.</p>
+<p>After the digest pin is reviewed and merged, the owner sets up the <code class="docutils literal notranslate"><span class="pre">release</span></code>
+environment with reviewers and numeric tag rules, and a pending PyPI trusted
+publisher for <code class="docutils literal notranslate"><span class="pre">t3-sandbox</span></code> (owner <code class="docutils literal notranslate"><span class="pre">DiamondLightSource</span></code>, repository <code class="docutils literal notranslate"><span class="pre">t3-sandbox</span></code>,
+workflow <code class="docutils literal notranslate"><span class="pre">ci.yml</span></code>, environment <code class="docutils literal notranslate"><span class="pre">release</span></code>). Tag that commit <code class="docutils literal notranslate"><span class="pre">0.1.0b1</span></code>, approve
+the Python deployment and verify the wheel and sdist on PyPI and the GitHub
+prerelease. Check the installed command with
+<code class="docutils literal notranslate"><span class="pre">uvx</span> <span class="pre">--from</span> <span class="pre">t3-sandbox==0.1.0b1</span> <span class="pre">t3-sandbox</span> <span class="pre">--help</span></code>.</p>
 </section>
 </section>
 
