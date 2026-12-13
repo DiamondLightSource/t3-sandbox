@@ -5,6 +5,7 @@ import os
 import pty
 import select
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -17,7 +18,7 @@ import pytest
 
 from t3_sandbox import cli, session, window
 from t3_sandbox.config import STATE, RefusalError, project_key
-from t3_sandbox.container import Container
+from t3_sandbox.container import Container, interrupts
 
 
 def test_ports() -> None:
@@ -424,7 +425,81 @@ def test_keyboard_interrupt(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(sys, "argv", ["t3-sandbox"])
-    monkeypatch.setattr(cli.signal, "signal", Mock())
     monkeypatch.setattr(cli, "launch", Mock(side_effect=KeyboardInterrupt))
     assert cli.main() == 130
     assert capsys.readouterr().err == "t3-sandbox: interrupted\n"
+
+
+def test_repeated_hangup_during_cleanup() -> None:
+    original = signal.getsignal(signal.SIGHUP)
+    cleaned = False
+    with pytest.raises(RefusalError, match="Launcher interrupted by SIGHUP"):
+        with interrupts("Launcher"):
+            try:
+                signal.raise_signal(signal.SIGHUP)
+            finally:
+                signal.raise_signal(signal.SIGHUP)
+                cleaned = True
+    assert cleaned
+    assert signal.getsignal(signal.SIGHUP) == original
+
+
+def test_launch_port_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["t3-sandbox", "--no-browser"])
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(cli.shutil, "which", Mock(return_value="/bin/tool"))
+    monkeypatch.setattr(cli, "preflight", Mock())
+    state = tmp_path / ".local/state/t3-sandbox/approvals"
+    state.mkdir(parents=True)
+    ports = state / (project_key(project) + ".port")
+    container = Container("a" * 64, "/workspace", {})
+    provision = Mock(return_value=container)
+    monkeypatch.setattr(cli, "provision", provision)
+    attach = Mock(return_value=0)
+    monkeypatch.setattr(session, "attach", attach)
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        busy = server.getsockname()[1]
+        ports.write_text(str(busy))
+        assert cli.main() == 0
+        port = int(ports.read_text())
+        assert port != busy
+        assert "pair again" in capsys.readouterr().out
+        attach.assert_called_once_with(project, container, port, False)
+    ports.write_text("65536")
+    assert cli.main() == 1
+    assert "Invalid saved port" in capsys.readouterr().err
+    provision.assert_called_once_with(project, recreate=False)
+
+
+def test_attach_hangup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    state = tmp_path / ".local/state/t3-sandbox/approvals"
+    state.mkdir(parents=True)
+    container = Container("a" * 64, "/workspace", {})
+    engine = Mock()
+    monkeypatch.setattr(session, "podman", engine)
+    monkeypatch.setattr(session, "devcontainer", Mock(return_value=["cli"]))
+    monkeypatch.setattr(session.termios, "tcgetattr", Mock(return_value=[]))
+    restore = Mock()
+    monkeypatch.setattr(session.termios, "tcsetattr", restore)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(session.signal, "signal", Mock())
+    shell = Mock()
+    shell.poll.return_value = None
+    shell.wait.side_effect = [subprocess.TimeoutExpired("shell", 5), -9]
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=shell))
+    monkeypatch.setattr(session, "watch", Mock(side_effect=RefusalError("hangup")))
+    with pytest.raises(RefusalError, match="hangup"):
+        session.attach(tmp_path, container, 5001, False)
+    shell.terminate.assert_called_once()
+    shell.kill.assert_called_once()
+    assert engine.call_args.args[:4] == ("exec", container.id, session.HELPER, "_end")
+    restore.assert_called_once()
+    assert not list(state.iterdir())

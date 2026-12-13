@@ -16,7 +16,9 @@ T3 startup waits up to a minute for the readiness message. If the port was
 taken after launch, close the shells and relaunch with a different port.
 
 If the launcher was killed with `SIGKILL`, its server may still own the old
-port. Relaunch without `--port`, run `t3 stop` in the new shell, then `t3`.
+port. Relaunch without `--port` and run `t3 stop` in the new shell.
+If an orphan shell prevents last-shell shutdown, save your work, close all
+shells and use `--recreate`. This removes manual container installs.
 This stops the shared project server, so check with other shell users first.
 
 The pinned jail masks `/run/user` with a private filesystem. Keep that path

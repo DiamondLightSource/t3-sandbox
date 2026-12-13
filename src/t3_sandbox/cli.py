@@ -4,17 +4,15 @@ import argparse
 import fcntl
 import os
 import shutil
-import signal
 import socket
 import subprocess
 import sys
 from pathlib import Path
-from types import FrameType
 from typing import TextIO
 
 from . import session, window
 from .config import STATE, RefusalError, project_key
-from .container import provision
+from .container import interrupts, provision
 from .engine import container_id, inspect, podman
 
 
@@ -135,15 +133,15 @@ def launch(project: Path, args: argparse.Namespace) -> int:
                     argparse.Namespace(port=saved), container=("podman", cid)
                 )
             port = choose_port(args.port, saved, active)
+            if saved and saved != port:
+                print(
+                    f"Port changed from {saved} to {port}. You may need to pair again."
+                )
             print("Using the project's devcontainer.", flush=True)
             container = provision(project, recreate=args.recreate)
             ports.write_text(str(port))
             fcntl.flock(lease, fcntl.LOCK_SH)
         return session.attach(project, container, port, browser)
-
-
-def interrupt(signum: int, frame: FrameType | None) -> None:
-    raise RefusalError(f"Interrupted by {signal.Signals(signum).name}")
 
 
 def main() -> int:
@@ -173,9 +171,8 @@ def main() -> int:
     if args.threads and args.action != "clean":
         parser.error("--threads requires clean")
     try:
-        for sig in (signal.SIGHUP, signal.SIGTERM):
-            signal.signal(sig, interrupt)
-        return launch(Path.cwd().resolve(), args)
+        with interrupts("Launcher"):
+            return launch(Path.cwd().resolve(), args)
     except KeyboardInterrupt:
         print("t3-sandbox: interrupted", file=sys.stderr)
         return 130

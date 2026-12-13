@@ -39,7 +39,7 @@ Use these options with the same host command in the same project directory.
 | `--port 3773` | Set the project port. Otherwise reuse the saved port or choose a free one |
 | `--recreate` | Replace the container, keeping threads and worktrees |
 | `clean` | Remove the container, keeping threads and worktrees |
-| `clean --threads` | Also delete the T3 volume, including uncommitted worktrees, after confirmation |
+| `clean --threads` | Also delete the T3 volume, including uncommitted worktrees, after confirmation. After plain `clean`, launch again first |
 
 Close all project shells before recreating or cleaning. Both operations lose
 manual installs. The window checks that the project container owns the port.

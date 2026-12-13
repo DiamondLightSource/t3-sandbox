@@ -57,7 +57,7 @@ def _reuse_key(plan: Plan) -> str:
 
 
 @contextmanager
-def _interrupts() -> Generator[None, None, None]:
+def interrupts(action: str) -> Generator[None, None, None]:
     """Unwind through the process group and container cleanup on terminal loss."""
     interrupted = False
 
@@ -65,9 +65,7 @@ def _interrupts() -> Generator[None, None, None]:
         nonlocal interrupted
         if not interrupted:
             interrupted = True
-            raise RefusalError(
-                f"Provisioning interrupted by {signal.Signals(signum).name}"
-            )
+            raise RefusalError(f"{action} interrupted by {signal.Signals(signum).name}")
 
     signals = (signal.SIGHUP, signal.SIGTERM)
     previous = {sig: signal.getsignal(sig) for sig in signals}
@@ -293,7 +291,7 @@ def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
             raise RefusalError("Invalid devcontainer startup result") from None
 
 
-@_interrupts()
+@interrupts("Provisioning")
 def _launch(
     plan: Plan, cli: list[str], folder: Path, recreate: bool, timeout: float
 ) -> Container:
