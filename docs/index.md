@@ -17,7 +17,11 @@ t3-sandbox --image --local-image "$image"
 ```
 
 Omit `--image` to try the project first. Answering no, a missing configuration
-or a pre-approval configuration refusal selects the image. Approval requires
+or an unsupported project option selects the image. Invalid environment
+settings, engine endpoints and reserved jail variables (`CLAUDE_SANDBOX_*`,
+`IS_SANDBOX`, `IS_SANDBOX_AGENT`) stop discovery. Image mode ignores project
+restrictions, including `CLAUDE_SANDBOX_NO_FORGE`. Check which credentials
+will be shared before explicitly choosing it. Approval requires
 a terminal. A configuration read error or timeout stops the launch, as do
 build, inspection and startup failures. Use `--image` to skip discovery.
 The launcher generates a private configuration outside the checkout. Both

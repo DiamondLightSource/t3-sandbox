@@ -12,7 +12,15 @@ import pytest
 
 from t3_sandbox import approval
 from t3_sandbox.approval import approve, fingerprint
-from t3_sandbox.config import REQUIRED, Config, Plan, RefusalError, prepare, read_config
+from t3_sandbox.config import (
+    REQUIRED,
+    Config,
+    Plan,
+    RefusalError,
+    UnsupportedError,
+    prepare,
+    read_config,
+)
 from t3_sandbox.inspection import check_inspection
 
 
@@ -671,3 +679,20 @@ def test_base_interpreter(project: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     approval.check_launcher(Path("/usr/share/doc"))
     with pytest.raises(RefusalError, match="Install t3-sandbox"):
         approval.check_launcher(Path("/usr"))
+
+    with pytest.raises(RefusalError, match="Install t3-sandbox"):
+        approval.check_launcher(Path(os.__file__).resolve().parent / "site-packages")
+
+
+@pytest.mark.parametrize("privileged", [False, True])
+def test_no_fallback_dropping_jail_policy(project: Path, privileged: bool) -> None:
+    config = {
+        "image": "example",
+        "privileged": privileged,
+        "remoteEnv": {"CLAUDE_SANDBOX_NO_FORGE": "sensitive"},
+    }
+    output = json.dumps({"configuration": config})
+    with pytest.raises(RefusalError, match="NO_FORGE") as error:
+        read_config(project, [sys.executable, "-c", f"print({output!r})"])
+    assert not isinstance(error.value, UnsupportedError)
+    assert "sensitive" not in str(error.value)

@@ -122,6 +122,9 @@ def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
         raise RefusalError("Cannot read devcontainer configuration") from None
     config = cast(Config, config)
     config.pop("configFilePath", None)
+    # Fallback would silently drop project restrictions such as NO_FORGE.
+    # Check before even an unrelated unsupported option can select an image.
+    check_environment(config)
     try:
         plan = prepare(project, file, config)
     except LaunchInterruptedError:
@@ -257,7 +260,7 @@ def check_environment(config: Config, grant: str | None = None) -> None:
                 and name == WRITE_GRANT
                 and env[name] == grant
             ):
-                raise RefusalError("Reserved jail environment setting")
+                raise RefusalError(f"Reserved jail environment setting {ascii(name)}")
         if any(
             name in env
             for name in ("DOCKER_HOST", "CONTAINER_HOST", "CONTAINERD_ADDRESS")

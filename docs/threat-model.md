@@ -44,6 +44,10 @@ including access to host loopback services and the tunnel device.
 Disabled SELinux labels remove container label separation. Unmasking
 `/proc` exposes kernel interfaces normally hidden by Podman.
 
+Review `/etc/claude-sandbox.conf` inside the container. Image authors and
+hooks can set write grants, environment forwarding and network policy there.
+The environment checks do not validate that file.
+
 The installed agent commands enter the jail. **Review any existing
 `/etc/t3code/policy.json` privately.** Installation can retain an old policy.
 The readiness check only verifies that the file is readable.

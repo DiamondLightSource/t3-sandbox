@@ -141,7 +141,12 @@ def check_launcher(source: Path) -> None:
     # A venv can use a base interpreter installed in another writable tree.
     # A system prefix like /usr need not exclude every bind below it.
     base = Path(sys.base_prefix)
-    for path in (Path(__file__).parent, Path(sys.prefix), base):
+    for path in (
+        Path(__file__).parent,
+        Path(sys.prefix),
+        Path(os.__file__).parent,
+        base,
+    ):
         for location in (path.absolute(), path.resolve()):
             if location.is_relative_to(source) or (
                 path != base and source.is_relative_to(location)
