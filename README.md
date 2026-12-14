@@ -26,8 +26,8 @@ cd /path/to/project
 t3-sandbox
 ```
 
-Run the same install command once to replace an install from a checkout. After
-that, update with `uv tool upgrade t3-sandbox`. Each release has a matching
+If you installed from a checkout, add `--reinstall` once to switch to the
+release. After that, update with `uv tool upgrade t3-sandbox`. Each release has a matching
 image, so update an existing image container with `--image --recreate`.
 
 Review the devcontainer, especially host commands, mounts and builds, before

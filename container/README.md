@@ -87,7 +87,8 @@ published image tag, so fix a bad release with a new version.
 Before the first tag, the owner adds a pending PyPI trusted publisher for
 `t3-sandbox` (owner `DiamondLightSource`, repository `t3-sandbox`, workflow
 `ci.yml`, environment `release`). After the first push, make the GHCR package
-public if needed. Anyone who can push a version tag can release. Consider a
+public if needed. Enable Pages from the root of `gh-pages` to serve the docs.
+Anyone who can push a version tag can release. Consider a
 tag ruleset. Check that a release can be pulled without logging in.
 
 ```sh
