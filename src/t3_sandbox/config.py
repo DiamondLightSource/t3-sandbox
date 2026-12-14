@@ -118,10 +118,10 @@ def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
         raise RefusalError("Cannot read devcontainer configuration") from None
     config = cast(Config, config)
     config.pop("configFilePath", None)
-    # Fallback would silently drop project restrictions such as NO_FORGE.
-    # Check before even an unrelated unsupported option can select an image.
+    # The unsupported error below suggests --image, which would drop project
+    # restrictions such as NO_FORGE. Refuse those first, without that hint.
     check_environment(config)
-    # This only blocks fallback. The runArgs allowlist still governs execution.
+    # This only withholds the hint. The runArgs allowlist governs execution.
     args = config.get("runArgs", [])
     if isinstance(args, list) and any(
         isinstance(arg, str)
@@ -203,7 +203,7 @@ def mount_fields(value: Any) -> Config:
             fields["readonly"] = True
             continue
         if key in fields or key not in ("source", "target", "type"):
-            # Never echo a key that a substituted secret may have produced.
+            # Echo only option-like words. A substituted value can be a key.
             name = ascii(key) if re.fullmatch(r"[a-z][a-z-]*", key) else "option"
             raise RefusalError(f"Unsupported or duplicate mount {name}{where}")
         if not isinstance(val, str) or not val or any(c in val for c in ',"\n\r\0'):

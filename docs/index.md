@@ -213,6 +213,8 @@ Project paths containing `=`, named subdirectories, GPU requests, nested
 mount targets and extra mount options are unsupported. Use simple binds or
 named volumes with type, source and target, optionally marked `readonly`
 or `ro` in the string form. The launcher checks that those stay read-only.
+On older kernels such as RHEL 8 a read-only bind isn't recursive, so
+submounts under it can stay writable.
 The override uses host networking, tun, disabled SELinux labels, an unmasked `/proc`, the shared terminal login
 and a per-project T3 volume.
 
@@ -220,7 +222,7 @@ Review host binds carefully, especially a workspace that includes sibling
 projects. If the parent directory is mounted, keep the project in a subfolder
 such as `~/code/project` to avoid mounting your whole home directory.
 Symlinks in `.devcontainer` are unsupported.
-After installing claude-sandbox, the launcher copies a project's
+On each launch, the launcher copies a project's
 `.devcontainer/claude-sandbox.conf` to the container's `/etc/claude-sandbox.conf`.
 
 Read `initializeCommand` and the scripts it runs before approving. Scripts

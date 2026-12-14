@@ -774,3 +774,17 @@ def test_unsupported_stops_with_image_hint(project: Path) -> None:
         read_config(project, [sys.executable, "-c", f"print({output!r})"])
     assert "Unsupported project devcontainer" in str(error.value)
     assert "--image" in str(error.value)
+
+
+def test_project_conf_in_prompt(project: Path, tmp_path: Path) -> None:
+    output = StringIO()
+    approve(
+        make_plan(project), state=tmp_path / "a", terminal=Terminal("y"), output=output
+    )
+    assert "claude-sandbox.conf" not in output.getvalue()
+    (project / ".devcontainer/claude-sandbox.conf").write_text("allow-write = /x\n")
+    output = StringIO()
+    approve(
+        make_plan(project), state=tmp_path / "b", terminal=Terminal("y"), output=output
+    )
+    assert "claude-sandbox.conf replaces the sandbox's jail policy" in output.getvalue()

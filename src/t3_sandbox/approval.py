@@ -225,6 +225,12 @@ def approve(
             + mode,
             file=output,
         )
+    if (plan.project / ".devcontainer/claude-sandbox.conf").is_file():
+        print(
+            "Project claude-sandbox.conf replaces the sandbox's jail policy, "
+            "including write grants and allowed IPs.",
+            file=output,
+        )
     print("Podman", *plan.override["runArgs"], file=output)
     print("Use this devcontainer? [y/N] ", end="", flush=True, file=output)
     response = terminal.readline()

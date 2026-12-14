@@ -304,7 +304,7 @@ def test_install_rechecks_preserved_binary(monkeypatch: pytest.MonkeyPatch) -> N
 def test_installer_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
     podman = Mock(return_value="ready")
     monkeypatch.setattr(container, "podman", podman)
-    assert container._install(CID) is False
+    container._install(CID)
     podman.assert_called_once()
     podman.return_value = None
     with pytest.raises(RefusalError, match="apt-get"):
@@ -394,7 +394,7 @@ def test_reuse_and_build_approval(
     monkeypatch.setattr(container, "_up", up)
     for name in ("check_inspection", "_identity"):
         monkeypatch.setattr(container, name, Mock())
-    install = Mock(return_value=True)
+    install = Mock()
     conf = Mock()
     monkeypatch.setattr(container, "_install", install)
     monkeypatch.setattr(container, "_project_conf", conf)
@@ -427,11 +427,9 @@ def test_reuse_and_build_approval(
         launch(":2")
     assert builds == [True, False, False, False, True]
     assert removals == [CID]
-    # The project conf follows each installer run, never a ready container.
-    assert conf.call_args_list == [((CID, plan.project),)] * install.call_count
-    install.return_value = False
-    launch(":2", recreate=True)
-    assert conf.call_count == install.call_count - 1
+    # Every launch, including reuse of the running container, copies the conf.
+    assert install.call_count == 5
+    assert conf.call_args_list == [((CID, plan.project),)] * 5
 
 
 @pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGTERM])
