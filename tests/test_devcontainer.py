@@ -17,7 +17,6 @@ from t3_sandbox.config import (
     Config,
     Plan,
     RefusalError,
-    UnsupportedError,
     prepare,
     read_config,
 )
@@ -203,6 +202,7 @@ def inspected(plan: Plan) -> Config:
                 "Type": m["type"],
                 "Destination": m["target"],
                 ("Source" if m["type"] == "bind" else "Name"): m["source"],
+                "RW": not m.get("readonly"),
             }
             for m in plan.mounts
         ],
@@ -698,7 +698,7 @@ def test_no_fallback_dropping_jail_policy(project: Path, privileged: bool) -> No
     with pytest.raises(RefusalError, match="NO_FORGE") as error:
         read_config(project, [sys.executable, "-c", f"print({output!r})"])
     assert "no-forge" in str(error.value)
-    assert not isinstance(error.value, UnsupportedError)
+    assert "--image" not in str(error.value)
     assert "sensitive" not in str(error.value)
 
 
@@ -716,5 +716,79 @@ def test_no_fallback_for_run_args_policy(project: Path, args: list[str]) -> None
     output = json.dumps({"configuration": config})
     with pytest.raises(RefusalError, match="runArgs") as error:
         read_config(project, [sys.executable, "-c", f"print({output!r})"])
-    assert not isinstance(error.value, UnsupportedError)
+    assert "--image" not in str(error.value)
     assert "sensitive" not in str(error.value)
+
+
+@pytest.mark.parametrize("flag", ["readonly", "ro", "readonly=true", "ro=true"])
+def test_read_only_mount(project: Path, tmp_path: Path, flag: str) -> None:
+    source = tmp_path / "dls_sw"
+    source.mkdir()
+    mount = f"type=bind,source={source},target=/dls_sw,{flag}"
+    plan = make_plan(project, mounts=[mount])
+    assert plan.override["mounts"] == [
+        f"type=bind,source={source},target=/dls_sw,readonly",
+        *plan.mounts[2:],
+    ]
+    output = StringIO()
+    approve(plan, state=tmp_path / "state", terminal=Terminal("y"), output=output)
+    assert f"bind {str(source)!r} -> '/dls_sw' (read-only)" in output.getvalue()
+    container = inspected(plan)
+    check_inspection(plan, [container])
+    for rw in (True, None):
+        changed = deepcopy(container)
+        mount = next(m for m in changed["Mounts"] if m["Destination"] == "/dls_sw")
+        mount["RW"] = rw
+        with pytest.raises(RefusalError, match="read-only"):
+            check_inspection(plan, [changed])
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"mounts": ["type=bind,source=/tmp,target=/a,readonly=false"]},
+        {"mounts": ["type=bind,source=/tmp,target=/a,ro,readonly"]},
+        {"mounts": [{"type": "bind", "source": "/tmp", "target": "/a", "ro": True}]},
+    ],
+)
+def test_refuse_read_only_variants(project: Path, config: Config) -> None:
+    with pytest.raises(RefusalError):
+        make_plan(project, **config)
+    with pytest.raises(RefusalError, match="writable workspace"):
+        make_plan(project, workspaceMount="type=bind,src=/srv,dst=/w,readonly")
+
+
+def test_unsupported_names_option_and_target(project: Path) -> None:
+    mounts = ["type=bind,source=/tmp,target=/dls_sw,bind-propagation=rslave"]
+    with pytest.raises(RefusalError, match="'bind-propagation' for mount target"):
+        make_plan(project, mounts=mounts)
+    # A substituted value can end up as an option name. Never echo it.
+    with pytest.raises(RefusalError, match="option for mount target '/a'") as error:
+        make_plan(project, mounts=["type=bind,source=/tmp,target=/a,Sensitive"])
+    assert "Sensitive" not in str(error.value)
+    for mount in ("type=bind,source=,target=/a", "type=tmpfs,target=/a"):
+        with pytest.raises(RefusalError, match="for mount target '/a'"):
+            make_plan(project, mounts=[mount])
+
+
+def test_unsupported_stops_with_image_hint(project: Path) -> None:
+    config = {"image": "example", "mounts": ["type=bind,src=/tmp,dst=/a,z"]}
+    output = json.dumps({"configuration": config})
+    with pytest.raises(RefusalError, match="'z' for mount target '/a'") as error:
+        read_config(project, [sys.executable, "-c", f"print({output!r})"])
+    assert "Unsupported project devcontainer" in str(error.value)
+    assert "--image" in str(error.value)
+
+
+def test_project_conf_in_prompt(project: Path, tmp_path: Path) -> None:
+    output = StringIO()
+    approve(
+        make_plan(project), state=tmp_path / "a", terminal=Terminal("y"), output=output
+    )
+    assert "claude-sandbox.conf" not in output.getvalue()
+    (project / ".devcontainer/claude-sandbox.conf").write_text("allow-write = /x\n")
+    output = StringIO()
+    approve(
+        make_plan(project), state=tmp_path / "b", terminal=Terminal("y"), output=output
+    )
+    assert "claude-sandbox.conf replaces the sandbox's jail policy" in output.getvalue()

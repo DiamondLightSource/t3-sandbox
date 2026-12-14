@@ -112,7 +112,12 @@ def test_selection(project: Path, monkeypatch: pytest.MonkeyPatch, mode: str) ->
         local_image=IMAGE,
         port=None,
     )
-    if mode in ("refused", "declined"):
+    if mode == "refused":
+        with pytest.raises(RefusalError, match="Extra privileges.*--image"):
+            cli.launch(project, args)
+        assert not list((Path.home() / ".local/state").rglob("*.port"))
+        return
+    if mode == "declined":
         args.recreate = True
         with pytest.raises(RefusalError, match="--image --recreate"):
             cli.launch(project, args)

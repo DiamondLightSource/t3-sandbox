@@ -134,6 +134,17 @@ def _install(cid: str) -> None:
         )
 
 
+def _project_conf(cid: str, project: Path) -> None:
+    # The installer writes the conf bundled in its wheel over any project
+    # conf a lifecycle hook installed. Copy it on every launch so approved
+    # edits apply on reuse. The approval fingerprint covers this file.
+    conf = project / ".devcontainer/claude-sandbox.conf"
+    if conf.is_symlink() or not conf.is_file():
+        return
+    podman("cp", str(conf), f"{cid}:/etc/claude-sandbox.conf")
+    podman("exec", cid, "chmod", "0644", "/etc/claude-sandbox.conf")
+
+
 def _identity(cid: str, project: Path) -> None:
     if not shutil.which("git"):
         return
@@ -382,6 +393,7 @@ def _launch(
             )
         else:
             _install(container.id)
+            _project_conf(container.id, project)
         _identity(container.id, project)
         (folder / "record").write_text(f"{container.id}\n{reuse_key}")
         (folder / "record").replace(record)
