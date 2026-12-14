@@ -7,14 +7,7 @@ Read the [threat model](threat-model.md) before approving a project.
 
 A released launcher uses `ghcr.io/diamondlightsource/t3-sandbox` at the tag
 matching its own version. It pulls the image once and runs it by local ID.
-It accepts no project-supplied image settings for this mode. Read the
-[Git precautions](#git-in-image-mode) before opting in.
-
-```sh
-cd /path/to/trusted/standalone/clone
-git config --local gc.pruneExpire never
-t3-sandbox
-```
+It accepts no project-supplied image settings for this mode.
 
 A launcher installed between releases has no published image. Build one from
 a trusted launcher checkout and pass its local ID on each launch. The examples
@@ -41,105 +34,86 @@ image's `/etc/claude-sandbox.conf`. Verify the setting in the image before
 removing the project variable. Check other shared login files separately.
 Do not switch to an image without equivalent restrictions.
 
-Approval requires a terminal. A configuration read error or timeout stops the launch, as do
-build, inspection and startup failures. Use `--image` to skip discovery.
-The launcher generates a private configuration outside the checkout. Both
-the workspace and workdir use the canonical host path. Choose a folder
-outside system directories. The image entrypoint prepares logins and Python.
+### What image mode sets up
+
+The container mounts the folder read-write at its own path, which is also
+the workdir. Choose a folder outside system directories. It also gets the
+shared login at `/user-terminal-config`, and two named volumes of the
+folder's own: `/root/.t3` for T3's threads, settings and worktrees, and
+`/cache` for uv's cache and the venv. `VIRTUAL_ENV` and
+`UV_PROJECT_ENVIRONMENT` are `/cache/venv-for<path>`. Startup creates that
+venv with `uv venv` when it has no `python`, best effort, and links
+`/opt/venv` to it. Startup always builds this venv with the bundled Python
+3.14 and ignores project settings, including `requires-python` and
+`.python-version`. Beyond that, manage Git and Python yourself. `uv sync` and
+`uv run` then follow the project, and replace the venv if it needs another
+Python. Interpreters live in
+`/opt/uv-python`, which is read-only in the jail, so run `uv python install`,
+or a `uv sync` that needs an interpreter not yet installed, from the
+container's root shell. Those interpreters are lost on `--recreate`, and a
+venv built on one is then recreated empty at the next start. Set your host
+Git name and email before launching.
+
+A parent folder of clones, such as `~/code`, is an ordinary folder. Start `t3`
+from it so the jail can write to every clone. All clones then share one
+venv, so set `UV_PROJECT_ENVIRONMENT` per project if that matters.
+**Trust everything under the folder**: every agent can edit all of it,
+including Git hooks and configuration.
+
+Git in the container needs the repository's `.git` inside the mount. A linked
+worktree launched on its own points outside it, so Git fails there. Launch
+from a parent folder that also holds the main clone, or use a standalone
+clone.
+
+`--workspaces` mounts the folder at `/workspaces` instead, and makes that the
+workdir. It implies `--image`. DLS devcontainers mount `~/work` at
+`/workspaces`, so launching from `~/work` with `--workspaces` gives worktree
+paths that also resolve in those devcontainers. The container's settings
+include the mount point, so switching to or from `--workspaces` stops with a
+message. Launch as before to keep the container, or move it with
+`--image --recreate`, adding `--workspaces` if you want it. Earlier threads
+and T3 worktrees still point at the old path after a move. `window` and
+`clean` find the same container with either option.
+
 Startup waits up to five minutes for a marker matching the current PID
-namespace and Tini start time.
-Set your host Git name and email before launching.
+namespace and Tini start time. Use `--image --recreate` to replace an image
+container, including after updating the launcher. Automatic fallback stops on
+`--recreate`. Only `clean --image --threads` deletes the T3 volume. The cache
+volume is kept.
 
-Each image checkout keeps T3, Python cache and Git worktree registrations
-in separate volumes. Use `uv sync` and `uv run python` in the shell. Recreation
-keeps the volumes but Python changes can replace the virtual environment.
-Specify `--image --recreate` to replace an image container, including after
-updating the launcher. Automatic fallback stops on `--recreate`. Only
-`clean --image --threads` deletes T3 and its registrations. It retains the
-Python cache.
+### T3 worktrees and Git
 
-### Multiple repositories
+Worktrees that T3 Code makes are in `~/.t3`, on its volume, so Git on the
+host cannot see their files and lists them as prunable. Do not run
+`git worktree prune` there while you want them. `git gc` also drops the entry
+of a worktree left unused for three months; in the project,
+`git config gc.worktreePruneExpire never` stops that. Commits are safe in the
+project's own `.git`. Uncommitted work in a T3 worktree is lost with
+`clean --threads`.
 
-Run `t3-sandbox` in a non-Git parent such as `~/code`
-with no devcontainer of its own. **Start `t3` from that parent before changing
-directories** so the jail's writable root covers all the clones.
-The parent gets one T3 server, profile and thread volume. Child devcontainers
-are ignored. **Trust everything under the
-parent.** Every agent can edit all siblings, including Git hooks, configuration
-and indexes. A separate launch inside a clone has its own T3 state.
+The reverse holds too. Inside the container, host worktrees at paths it
+cannot see look prunable. With `--workspaces` that is every worktree
+registered at a host path. `git worktree prune` in the container drops their
+registrations, and so can `git gc` there. `gc.worktreePruneExpire never`
+stops `git gc`, but not an explicit prune.
 
-Only immediate ordinary clones with a real `.git` directory are supported.
-Launch linked checkouts separately. Child Git files block a parent launch.
-The launcher skips symlinks, folders your user cannot search (such as
-`pgdata`) and deeper repositories. **Never create T3 worktrees in
-undiscovered repositories.** Host Git pruning can delete
-their registrations and staged indexes.
+### Upgrading from 0.1.0b4 and earlier
 
-Each discovered clone gets a private worktree registry. On creation or
-recreation, one prompt lists the clones and asks to share the whole parent,
-create missing locks and add missing local `gc.pruneExpire never` settings.
-Conflicting values block launch. Review the precautions below. Setup can
-partially succeed and cleanup leaves those host changes in place.
-
-**All clones share `/cache/venv`.** `uv sync` can remove other projects'
-packages. For isolation, choose a different absolute path per project,
-for example `export UV_PROJECT_ENVIRONMENT=/cache/venv-myproject` before
-`uv sync` and `uv run`. Change it when switching projects. Plain `uv venv`
-can write to the host checkout's `.venv`.
-
-Close the shells and run `clean --image` before adding clones. Launch again
-to discover them, or use `--image --recreate` after
-changes. Never use worktrees in a new clone before recreation. Registry
-names depend on clone paths. Back up private work before moving,
-removing or replacing a clone and avoid reusing its path.
-`clean --image --threads` also removes registries of former children.
-
-### Git in image mode
-
-Project devcontainers still take precedence, including in linked checkouts.
-Their workspace mappings and Git behaviour are unchanged.
-
-Before using image mode in a trusted Git checkout, opt in to retaining
-unreachable objects for the entire repository. The launcher checks this
-setting and never writes it for a standalone launch. Non-Git folders
-without child clones need no Git configuration.
+Image containers from those versions kept the Git state of T3 worktrees in
+private `t3-sandbox-git-*` volumes, which this version no longer mounts.
+Commit or push work in those worktrees first, then recreate each container with
+`--image --recreate`. Afterwards you can remove
+`.git/worktrees/.t3-sandbox/locked` and, if you set it only for t3-sandbox,
+`git config --unset gc.pruneExpire` in each checkout. Remove the old volumes
+by hand:
 
 ```sh
-git config --local gc.pruneExpire never
+podman volume ls -q --filter name=t3-sandbox-git- | xargs -r podman volume rm
 ```
-
-The host and containers share Git objects but cannot see each other's
-private indexes or detached commits. Even automatic garbage collection
-could discard those objects. Retaining them uses more disk space. Keep
-the setting in effect across all worktrees, including while containers are
-stopped. **Do not run manual garbage collection, prune objects, override
-the expiry or undo the setting until all private work is backed up.**
-Commit important changes to uniquely named branches and back them up.
-Git cannot warn about a branch in use in a hidden checkout.
-
-In image mode the launcher hides host siblings under a private `.git/worktrees` volume
-so that `git worktree prune` on either side cannot remove unseen registrations.
-In a main checkout, approve creation of `.git/worktrees/.t3-sandbox/locked`
-once. This keeps host prune from removing an empty mount point. The marker
-has no HEAD or gitdir. Leave it in place while using the container.
-
-For a linked checkout, the launcher verifies absolute Git pointers in both
-directions and checks the host worktree list. Each launch asks before sharing
-the common `.git` directory and binding back just this checkout's registration.
-**Agents can change shared hooks, refs, Git configuration and the main index.**
-A standalone clone limits the impact to its own Git metadata. In either
-case host Git and IDEs can execute commands configured by agents.
-
-Do not move or replace checkouts or Git metadata while containers use
-them. If you initialise Git in a running non-Git folder, set the retention
-policy and recreate the container before using worktrees.
 
 On a disposable rootless Podman host run
 `T3_TEST_IMAGE_ID="$image" uv run --locked pytest tests/image_host.py` from
 the launcher checkout. The amd64 image job runs this after the smoke test.
-It checks pruning, garbage collection, staged edits across recreation and
-confirmed deletion of the T3 and registration volumes.
-Check actual T3 thread reopening separately in the window.
 
 ## Shell attachment
 

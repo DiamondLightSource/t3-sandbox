@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Threat model &#8212; t3-sandbox 0.1.0b4 documentation</title>
+    <title>Threat model &#8212; t3-sandbox 0.1.0b5.dev4+g81b09cf documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=bcec09ca"></script>
+    <script src="_static/documentation_options.js?v=c14b742b"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -494,8 +494,7 @@ gate checks the container ID, mounts, users, privileges and environment
 before allowing startup. It cannot inspect volume contents, establish image
 integrity or constrain code already running. Project environment settings
 and image metadata cannot set <code class="docutils literal notranslate"><span class="pre">IS_SANDBOX</span></code> or <code class="docutils literal notranslate"><span class="pre">IS_SANDBOX_AGENT</span></code>.
-The launcher reserves <code class="docutils literal notranslate"><span class="pre">CLAUDE_SANDBOX_*</span></code> controls. In image mode it
-allows the CLI to repeat the exact approved Git write grant in metadata.
+The launcher reserves <code class="docutils literal notranslate"><span class="pre">CLAUDE_SANDBOX_*</span></code> controls.
 Shell startup files and hooks can still change the environment or replace tools.</p>
 <p>The root shell, entrypoint and hooks have writable mounts and host networking,
 including access to host loopback services and the tunnel device.

@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Default image &#8212; t3-sandbox 0.1.0b4 documentation</title>
+    <title>Default image &#8212; t3-sandbox 0.1.0b5.dev4+g81b09cf documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=bcec09ca"></script>
+    <script src="_static/documentation_options.js?v=c14b742b"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -487,40 +487,33 @@ Wait with a timeout for <code class="docutils literal notranslate"><span class="
 before opening a shell or launching tools. Stop waiting if it exits.
 Startup clears the marker and writes it after namespace, login and Python
 setup. Checking both fields rejects stale markers after a restart.</p></li>
-<li><p>Bind the checkout read-write at its canonical host path. Set both Podman’s
-workdir and <code class="docutils literal notranslate"><span class="pre">workspaceFolder</span></code> to that path. Use the project’s usual host
-network, TUN device, label disable and <code class="docutils literal notranslate"><span class="pre">unmask=/proc/*</span></code> options.</p></li>
+<li><p>Bind the folder read-write at its host path, or at <code class="docutils literal notranslate"><span class="pre">/workspaces</span></code> with
+<code class="docutils literal notranslate"><span class="pre">--workspaces</span></code>. Set both Podman’s workdir and <code class="docutils literal notranslate"><span class="pre">workspaceFolder</span></code> to that
+path. Use the project’s usual host network, TUN device, label disable and
+<code class="docutils literal notranslate"><span class="pre">unmask=/proc/*</span></code> options.</p></li>
 <li><p>Mount the shared login directory at <code class="docutils literal notranslate"><span class="pre">/user-terminal-config</span></code> and separate
-named volumes per checkout at <code class="docutils literal notranslate"><span class="pre">/root/.t3</span></code> and <code class="docutils literal notranslate"><span class="pre">/cache</span></code>. Never bind host
+named volumes per folder at <code class="docutils literal notranslate"><span class="pre">/root/.t3</span></code> and <code class="docutils literal notranslate"><span class="pre">/cache</span></code>. Never bind host
 T3 state. Supply a Git identity for sandbox verification.</p></li>
+<li><p>Set <code class="docutils literal notranslate"><span class="pre">VIRTUAL_ENV</span></code> and <code class="docutils literal notranslate"><span class="pre">UV_PROJECT_ENVIRONMENT</span></code> to <code class="docutils literal notranslate"><span class="pre">/cache/venv-for&lt;path&gt;</span></code>,
+where <code class="docutils literal notranslate"><span class="pre">&lt;path&gt;</span></code> is the folder’s path in the container.</p></li>
 </ul>
 </section>
 <section id="python">
 <h2>Python<a class="headerlink" href="#python" title="Link to this heading">#</a></h2>
-<p>Startup accepts a single numeric version in <code class="docutils literal notranslate"><span class="pre">.python-version</span></code>. It warns and
-ignores multiple versions on separate lines or non-numeric pins, letting
-uv select from <code class="docutils literal notranslate"><span class="pre">requires-python</span></code>.
-If the requested interpreter is unavailable, startup warns and uses bundled
-Python 3.14 so the shell opens. Project commands can still require the
-requested version. Interpreters under <code class="docutils literal notranslate"><span class="pre">/opt/uv-python</span></code> are read-only in the jail.
-To add one, run <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">python</span> <span class="pre">install</span> <span class="pre">--no-config</span> <span class="pre">--no-bin</span> <span class="pre">3.13</span></code> in the outer
-container shell, substituting the required version, then restart.</p>
-<p>Run <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> and <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">run</span> <span class="pre">python</span></code> for the project. Bare <code class="docutils literal notranslate"><span class="pre">python3</span></code> can resolve
-to Ubuntu’s interpreter because system commands precede the writable
-<code class="docutils literal notranslate"><span class="pre">/cache/venv/bin</span></code> on PATH.</p>
-<p><strong>All clones and worktrees in one server share <code class="docutils literal notranslate"><span class="pre">/cache/venv</span></code>.</strong> <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> can
-remove other projects’ packages. Set <code class="docutils literal notranslate"><span class="pre">UV_PROJECT_ENVIRONMENT</span></code> to a distinct
-absolute path per project for <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> and <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">run</span></code>. Plain <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">venv</span></code> can
-write to the host checkout’s <code class="docutils literal notranslate"><span class="pre">.venv</span></code>.</p>
-<p>The cache volume survives recreation, but downloaded interpreters live in
-the container. Startup may need to download them again. A change of
-interpreter, including fallback, replaces the cached venv and its packages.
-Run <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> again afterwards.</p>
-<p>If <code class="docutils literal notranslate"><span class="pre">/cache/venv</span></code> is a file or a directory without <code class="docutils literal notranslate"><span class="pre">pyvenv.cfg</span></code>, startup moves
-it to <code class="docutils literal notranslate"><span class="pre">/cache/venv-recovery.XXXXXXXX/venv</span></code> and creates a new environment.
-Inspect the reported backup before removing it. Startup refuses a symlink
-at <code class="docutils literal notranslate"><span class="pre">/cache/venv</span></code>. With the container stopped, inspect the checkout’s cache
-volume and move the link aside without following it, then restart.</p>
+<p>As in claude-sandbox, startup makes a venv at <code class="docutils literal notranslate"><span class="pre">$VIRTUAL_ENV</span></code> with <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">venv</span></code>
+when it has no <code class="docutils literal notranslate"><span class="pre">python</span></code>, and links <code class="docutils literal notranslate"><span class="pre">/opt/venv</span></code> to it (<code class="docutils literal notranslate"><span class="pre">/opt/venv/bin</span></code> is last
+on PATH). This is best effort: a failure is reported and the container still
+starts. Startup runs as root outside the jail, while agents can write the
+project and the venv. So it uses a fixed PATH without <code class="docutils literal notranslate"><span class="pre">/opt/venv/bin</span></code>, runs
+uv from <code class="docutils literal notranslate"><span class="pre">/</span></code> with <code class="docutils literal notranslate"><span class="pre">--no-config</span> <span class="pre">--no-project</span> <span class="pre">--no-cache</span> <span class="pre">--no-python-downloads</span></code>,
+always builds the venv with the bundled Python 3.14 by absolute path, and
+refuses a <code class="docutils literal notranslate"><span class="pre">$VIRTUAL_ENV</span></code> reached through a link. After that, Python and Git
+are yours to manage with <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> and <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">run</span></code>, which follow the project.</p>
+<p>Interpreters live in <code class="docutils literal notranslate"><span class="pre">/opt/uv-python</span></code> in the container layer, read-only in
+the jail. Install one with <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">python</span> <span class="pre">install</span></code>, or a <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> that needs it,
+from the root shell. The venv is on the cache volume and survives
+<code class="docutils literal notranslate"><span class="pre">--recreate</span></code>, unless it was built on such an interpreter: that is lost with
+the container, and startup then recreates the venv empty.</p>
 </section>
 <section id="release">
 <h2>Release<a class="headerlink" href="#release" title="Link to this heading">#</a></h2>
