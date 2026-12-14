@@ -178,11 +178,13 @@ def _wait_unlocked(fd: int) -> None:
     pytest.fail("Child process survived cleanup")
 
 
-def test_timeout(plan: Plan, tmp_path: Path) -> None:
+def test_timeout(plan: Plan, tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    # A hook waiting for input shows its question, despite the missing newline.
+    script = "import sys, time; sys.stderr.write('Continue? [Y/n] ')"
+    script += "; sys.stderr.flush(); time.sleep(30)"
     with pytest.raises(RefusalError, match="timed out"):
-        container._up(
-            [sys.executable, "-c", "import time; time.sleep(30)"], plan, tmp_path, 0.1
-        )
+        container._up([sys.executable, "-c", script], plan, tmp_path, 3)
+    assert capfd.readouterr().err == "Continue? [Y/n] \n"
 
 
 @pytest.mark.parametrize(
@@ -487,6 +489,76 @@ def test_stage_error(
         container._up([sys.executable, "-c", script], plan, tmp_path, 5)
     assert "sensitive" not in str(failure.value)
     assert hint in str(failure.value)
+
+
+def test_installer_output_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    stub = tmp_path / "podman"
+    stub.write_text("#!/bin/sh\necho downloading T3\necho no space left >&2\nexit 1\n")
+    stub.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    with pytest.raises(RefusalError, match="^Install failed .exit 1.$"):
+        engine.podman("exec", CID, "install", action="Install", show=True)
+    shown = capfd.readouterr()
+    assert shown.out == ""
+    assert "downloading T3" in shown.err and "no space left" in shown.err
+
+
+def test_cli_progress_shown(
+    plan: Plan, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    script = f"""
+import json, sys
+sys.stderr.write('''Start: Run: podman run -e TOKEN=sensitive example
+STEP 2/2: LABEL devcontainer.metadata="[sensitive]"
+[4/4] STEP 12/12: ENV CE="sensitive"
+Error: resolving step {{Value:env Original:ENV CE="sensitive
+Options       :
+    SECRET="first
+sensitive"
+===
+Options       :
+    SECRET="sensitive"
+[2026-12-14T10:56:53.879Z] ===
+Options:
+[2026-12-14T10:56:53.880Z] still shown
+Running the postCreateCommand
+Error: Command failed: /bin/sh -c echo
+[ -n sensitive ]
+sensitive
+    at p (devcontainer.js:262:157)
+Error: Command failed: podman run -e CE=
+sensitive -l devcontainer.metadata=[sensitive]
+[2026-12-14T10:57:54.307Z] next
+''')
+sys.stderr.write("no newline")
+(open(sys.argv[sys.argv.index("--docker-path") + 1].replace("podman", "checked"), "w")
+    .write({CID!r}))
+print(json.dumps(dict(outcome="success", containerId={CID!r}, remoteUser="root",
+                      remoteWorkspaceFolder="/project")))
+"""
+    assert container._up([sys.executable, "-c", script], plan, tmp_path, 5).id == CID
+    shown = capfd.readouterr()
+    assert shown.out == ""
+    assert shown.err == (
+        "Start: Run: podman run ...\n"
+        "STEP 2/2: LABEL devcontainer.metadata=...\n"
+        "[4/4] STEP 12/12: ENV ...\n"
+        "Error: resolving step {Value:env Original:...\n"
+        "Options       : (hidden)\n"
+        "===\n"
+        "Options       : (hidden)\n"
+        "[2026-12-14T10:56:53.879Z] ===\n"
+        "Options: (hidden)\n"
+        "[2026-12-14T10:56:53.880Z] still shown\n"
+        "Running the postCreateCommand\n"
+        "Error: Command failed: /bin/sh -c ...\n"
+        "    at p (devcontainer.js:262:157)\n"
+        "Error: Command failed: podman run ...\n"
+        "[2026-12-14T10:57:54.307Z] next\n"
+        "no newline\n"
+    )
 
 
 def test_installer_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
