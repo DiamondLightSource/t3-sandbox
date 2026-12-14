@@ -26,8 +26,9 @@ image=$(podman image inspect --format '{{.Id}}' localhost/t3-sandbox:test)
 t3-sandbox --local-image "$image"
 ```
 
-Add `--image` to skip discovery. Answering no, a missing configuration
-or an unsupported project option selects the image. Invalid environment
+Add `--image` to skip discovery. Answering no or a missing configuration
+selects the image. An unsupported project option stops the launch with the
+reason and a suggestion to use `--image`. Invalid environment
 settings, engine endpoints and reserved jail variables (`CLAUDE_SANDBOX_*`,
 `IS_SANDBOX`, `IS_SANDBOX_AGENT`) stop discovery. The same applies to
 `runArgs` mentioning a reserved variable or `--env-file`. Discovery cannot
@@ -210,14 +211,19 @@ Podman. Verify them on a disposable project before relying on them.
 Discovery checks `.devcontainer/devcontainer.json` and `.devcontainer.json`.
 Project paths containing `=`, named subdirectories, GPU requests, nested
 mount targets and extra mount options are unsupported. Use simple binds or
-named volumes with type, source and target. The override uses host networking,
-tun, disabled SELinux labels, an unmasked `/proc`, the shared terminal login
+named volumes with type, source and target, optionally marked `readonly`
+or `ro` in the string form. The launcher checks that those stay read-only.
+On older kernels such as RHEL 8 a read-only bind isn't recursive, so
+submounts under it can stay writable.
+The override uses host networking, tun, disabled SELinux labels, an unmasked `/proc`, the shared terminal login
 and a per-project T3 volume.
 
 Review host binds carefully, especially a workspace that includes sibling
 projects. If the parent directory is mounted, keep the project in a subfolder
 such as `~/code/project` to avoid mounting your whole home directory.
 Symlinks in `.devcontainer` are unsupported.
+On each launch, the launcher copies a project's
+`.devcontainer/claude-sandbox.conf` to the container's `/etc/claude-sandbox.conf`.
 
 Read `initializeCommand` and the scripts it runs before approving. Scripts
 outside `.devcontainer` can change without a configuration change. Avoid

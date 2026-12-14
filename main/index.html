@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>t3-sandbox &#8212; t3-sandbox 0.1.0b3 documentation</title>
+    <title>t3-sandbox &#8212; t3-sandbox 0.1.0b4 documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=77659907"></script>
+    <script src="_static/documentation_options.js?v=bcec09ca"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -439,8 +439,9 @@ t3-sandbox
 release. After that, update with <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">tool</span> <span class="pre">upgrade</span> <span class="pre">t3-sandbox</span></code>. Each release has a matching
 image, so update an existing image container with <code class="docutils literal notranslate"><span class="pre">--image</span> <span class="pre">--recreate</span></code>.</p>
 <p>Review the devcontainer, especially host commands, mounts and builds, before
-approving. A missing, unsupported or declined configuration selects the
-launcher image. Use <code class="docutils literal notranslate"><span class="pre">--image</span></code> to skip project configuration altogether.
+approving. A missing or declined configuration selects the launcher image.
+An unsupported one stops with the reason. Use <code class="docutils literal notranslate"><span class="pre">--image</span></code> to skip project
+configuration altogether.
 The launcher pulls the image released under <strong>its own version</strong> on first use.
 Installs between releases have no image. Build one and pass its full ID with
 <code class="docutils literal notranslate"><span class="pre">--local-image</span> <span class="pre">ID</span></code>. In a trusted Git checkout, image
@@ -570,8 +571,9 @@ below omit this option.</p>
 t3-sandbox<span class="w"> </span>--local-image<span class="w"> </span><span class="s2">"</span><span class="nv">$image</span><span class="s2">"</span>
 </pre></div>
 </div>
-<p>Add <code class="docutils literal notranslate"><span class="pre">--image</span></code> to skip discovery. Answering no, a missing configuration
-or an unsupported project option selects the image. Invalid environment
+<p>Add <code class="docutils literal notranslate"><span class="pre">--image</span></code> to skip discovery. Answering no or a missing configuration
+selects the image. An unsupported project option stops the launch with the
+reason and a suggestion to use <code class="docutils literal notranslate"><span class="pre">--image</span></code>. Invalid environment
 settings, engine endpoints and reserved jail variables (<code class="docutils literal notranslate"><span class="pre">CLAUDE_SANDBOX_*</span></code>,
 <code class="docutils literal notranslate"><span class="pre">IS_SANDBOX</span></code>, <code class="docutils literal notranslate"><span class="pre">IS_SANDBOX_AGENT</span></code>) stop discovery. The same applies to
 <code class="docutils literal notranslate"><span class="pre">runArgs</span></code> mentioning a reserved variable or <code class="docutils literal notranslate"><span class="pre">--env-file</span></code>. Discovery cannot
@@ -726,13 +728,18 @@ Podman. Verify them on a disposable project before relying on them.</p>
 <p>Discovery checks <code class="docutils literal notranslate"><span class="pre">.devcontainer/devcontainer.json</span></code> and <code class="docutils literal notranslate"><span class="pre">.devcontainer.json</span></code>.
 Project paths containing <code class="docutils literal notranslate"><span class="pre">=</span></code>, named subdirectories, GPU requests, nested
 mount targets and extra mount options are unsupported. Use simple binds or
-named volumes with type, source and target. The override uses host networking,
-tun, disabled SELinux labels, an unmasked <code class="docutils literal notranslate"><span class="pre">/proc</span></code>, the shared terminal login
+named volumes with type, source and target, optionally marked <code class="docutils literal notranslate"><span class="pre">readonly</span></code>
+or <code class="docutils literal notranslate"><span class="pre">ro</span></code> in the string form. The launcher checks that those stay read-only.
+On older kernels such as RHEL 8 a read-only bind isn’t recursive, so
+submounts under it can stay writable.
+The override uses host networking, tun, disabled SELinux labels, an unmasked <code class="docutils literal notranslate"><span class="pre">/proc</span></code>, the shared terminal login
 and a per-project T3 volume.</p>
 <p>Review host binds carefully, especially a workspace that includes sibling
 projects. If the parent directory is mounted, keep the project in a subfolder
 such as <code class="docutils literal notranslate"><span class="pre">~/code/project</span></code> to avoid mounting your whole home directory.
-Symlinks in <code class="docutils literal notranslate"><span class="pre">.devcontainer</span></code> are unsupported.</p>
+Symlinks in <code class="docutils literal notranslate"><span class="pre">.devcontainer</span></code> are unsupported.
+On each launch, the launcher copies a project’s
+<code class="docutils literal notranslate"><span class="pre">.devcontainer/claude-sandbox.conf</span></code> to the container’s <code class="docutils literal notranslate"><span class="pre">/etc/claude-sandbox.conf</span></code>.</p>
 <p>Read <code class="docutils literal notranslate"><span class="pre">initializeCommand</span></code> and the scripts it runs before approving. Scripts
 outside <code class="docutils literal notranslate"><span class="pre">.devcontainer</span></code> can change without a configuration change. Avoid
 editing the project during startup. The final approval check runs just before
