@@ -749,12 +749,13 @@ def test_read_only_mount(project: Path, tmp_path: Path, flag: str) -> None:
         {"mounts": ["type=bind,source=/tmp,target=/a,readonly=false"]},
         {"mounts": ["type=bind,source=/tmp,target=/a,ro,readonly"]},
         {"mounts": [{"type": "bind", "source": "/tmp", "target": "/a", "ro": True}]},
-        {"workspaceMount": "type=bind,source=/tmp,target=/workspaces,readonly"},
     ],
 )
 def test_refuse_read_only_variants(project: Path, config: Config) -> None:
     with pytest.raises(RefusalError):
         make_plan(project, **config)
+    with pytest.raises(RefusalError, match="writable workspace"):
+        make_plan(project, workspaceMount="type=bind,src=/srv,dst=/w,readonly")
 
 
 def test_unsupported_names_option_and_target(project: Path) -> None:
@@ -765,6 +766,9 @@ def test_unsupported_names_option_and_target(project: Path) -> None:
     with pytest.raises(RefusalError, match="option for mount target '/a'") as error:
         make_plan(project, mounts=["type=bind,source=/tmp,target=/a,Sensitive"])
     assert "Sensitive" not in str(error.value)
+    for mount in ("type=bind,source=,target=/a", "type=tmpfs,target=/a"):
+        with pytest.raises(RefusalError, match="for mount target '/a'"):
+            make_plan(project, mounts=[mount])
 
 
 def test_unsupported_stops_with_image_hint(project: Path) -> None:
