@@ -67,6 +67,7 @@ jobs:
           podman manifest create localhost/release
           for arch in amd64 arm64; do
             podman load -i "image-$arch/image.tar"
+            rm "image-$arch/image.tar"
             podman manifest add localhost/release "containers-storage:localhost/t3-sandbox:$arch"
           done
           podman manifest inspect localhost/release |
