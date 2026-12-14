@@ -546,6 +546,7 @@ def test_dedicated_worker_replies(
     ready = threading.Event()
     attached = threading.Event()
     asked: list[str] = []
+    loaded: list[float] = []  # when Chromium asked for the page
     shown: list[str] = []
 
     class Links(links.Links):
@@ -587,6 +588,7 @@ def test_dedicated_worker_replies(
         def do_GET(self) -> None:
             asked.append(self.path)
             if self.path == "/":
+                loaded.append(time.monotonic())
                 body = b"""<script type="module">
                     if (!(await fetch("/ready")).ok) throw Error("Links not ready");
                     const worker = new Worker("/worker.js", {type: "module"});
@@ -629,19 +631,25 @@ def test_dedicated_worker_replies(
         command.insert(1, "--headless")
         if piped:
             command.insert(1, "--remote-debugging-pipe")
-        deadline = time.monotonic() + 25
+        launched = time.monotonic()
 
         def done() -> bool:
-            return (
-                any(
-                    path in asked for path in ("/reply/ping-pong", "/timeout", "/error")
-                )
-                or time.monotonic() >= deadline
-            )
+            if any(
+                path in asked for path in ("/reply/ping-pong", "/timeout", "/error")
+            ):
+                return True
+            # The page reports within 21 s of loading: /ready, then its timer.
+            # In CI the first case, the job's first Chromium, has taken from
+            # 2 s to over 25 s in all, so starting has a limit of its own,
+            # which only a browser that never loads the page should reach.
+            if loaded:
+                return time.monotonic() >= loaded[0] + 25
+            return time.monotonic() >= launched + 120
 
         with t3.Confined(port) as confined:
             confined.run(command, True, done, control if piped else None)
         server.shutdown()
+    assert loaded, "Chromium did not load the page"
     assert ready.is_set()
     assert "/worker.js" in asked
     assert not shown
