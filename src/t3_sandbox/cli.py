@@ -17,7 +17,6 @@ from .approval import DeclinedError
 from .config import (
     STATE,
     RefusalError,
-    UnsupportedError,
     config_file,
     identity,
     project_key,
@@ -140,7 +139,7 @@ def launch(project: Path, args: argparse.Namespace) -> int:
     else:
         try:
             return _mode(project, args, state, browser, False)
-        except (DeclinedError, UnsupportedError) as error:
+        except DeclinedError as error:
             reason = str(error)
     if args.recreate and not image:
         raise RefusalError(

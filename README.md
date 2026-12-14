@@ -31,8 +31,9 @@ release. After that, update with `uv tool upgrade t3-sandbox`. Each release has 
 image, so update an existing image container with `--image --recreate`.
 
 Review the devcontainer, especially host commands, mounts and builds, before
-approving. A missing, unsupported or declined configuration selects the
-launcher image. Use `--image` to skip project configuration altogether.
+approving. A missing or declined configuration selects the launcher image.
+An unsupported one stops with the reason. Use `--image` to skip project
+configuration altogether.
 The launcher pulls the image released under **its own version** on first use.
 Installs between releases have no image. Build one and pass its full ID with
 `--local-image ID`. In a trusted Git checkout, image

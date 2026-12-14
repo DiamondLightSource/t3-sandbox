@@ -29,10 +29,6 @@ class RefusalError(ValueError):
     """A devcontainer that the launcher cannot safely use."""
 
 
-class UnsupportedError(RefusalError):
-    """An explicitly unsupported configuration can select image mode."""
-
-
 class LaunchInterruptedError(RefusalError):
     """A signal must stop selection even during configuration discovery."""
 
@@ -141,7 +137,10 @@ def read_config(project: Path, cli: Sequence[str] = ("devcontainer",)) -> Plan:
     except LaunchInterruptedError:
         raise
     except RefusalError as error:
-        raise UnsupportedError(str(error)) from None
+        raise RefusalError(
+            f"Unsupported project devcontainer: {error}. "
+            "Run t3-sandbox --image to use the launcher image instead"
+        ) from None
     if before != plan.source_hash:
         raise RefusalError("Devcontainer changed during CLI read")
     return plan
@@ -185,7 +184,7 @@ def check_socket(path: Path, *, host: bool = True) -> None:
 
 
 def mount_fields(value: Any) -> Config:
-    """Accept only unambiguous bind and named-volume mounts."""
+    """Accept only unambiguous bind and named-volume mounts, optionally read-only."""
     fields: Config = {}
     if isinstance(value, str):
         items = [part.partition("=")[::2] for part in value.split(",")]
@@ -194,12 +193,21 @@ def mount_fields(value: Any) -> Config:
         items = list(obj.items())
     else:
         raise RefusalError("Invalid mount")
+    aliases = {"src": "source", "dst": "target", "destination": "target"}
+    aliases["ro"] = "readonly"
+    named = next((v for k, v in items if aliases.get(k, k) == "target"), None)
+    where = f" for mount target {ascii(named)}" if isinstance(named, str) else ""
     for key, val in items:
-        key = {"src": "source", "dst": "target", "destination": "target"}.get(key, key)
+        key = aliases.get(key, key)
+        if key == "readonly" and val in ("", "true") and key not in fields:
+            fields["readonly"] = True
+            continue
         if key in fields or key not in ("source", "target", "type"):
-            raise RefusalError("Unsupported or duplicate mount option")
+            # Never echo a key that a substituted secret may have produced.
+            name = ascii(key) if re.fullmatch(r"[a-z][a-z-]*", key) else "option"
+            raise RefusalError(f"Unsupported or duplicate mount {name}{where}")
         if not isinstance(val, str) or not val or any(c in val for c in ',"\n\r\0'):
-            raise RefusalError("Invalid or unresolved mount")
+            raise RefusalError(f"Invalid or unresolved mount{where}")
         fields[key] = val
     if "$" in fields.get("target", ""):
         raise RefusalError("Unresolved mount target")
@@ -224,8 +232,12 @@ def mount_fields(value: Any) -> Config:
         check_socket(path)
         fields["source"] = str(path)
     elif fields.get("type") != "volume" or not re.fullmatch(r"[\w][\w.-]*", source):
-        raise RefusalError("Unsupported mount source or type")
+        raise RefusalError(f"Unsupported mount source or type{where}")
     return fields
+
+
+def mount_string(mount: Config) -> str:
+    return ",".join(k if v is True else f"{k}={v}" for k, v in mount.items())
 
 
 def _run_args(args: list[Any]) -> bool:
@@ -342,8 +354,8 @@ def prepare(project: Path, file: Path, config: Config, *, image: bool = False) -
             },
         )
     )
-    if workspace["type"] != "bind":
-        raise RefusalError("Expected a workspace bind")
+    if workspace["type"] != "bind" or "readonly" in workspace:
+        raise RefusalError("Expected a writable workspace bind")
     mounts = [mount_fields(m) for m in config.get("mounts", [])]
     mounts = [m for m in mounts if m["target"] not in (LOGIN, STATE)]
     if not image and any(
@@ -379,8 +391,10 @@ def prepare(project: Path, file: Path, config: Config, *, image: bool = False) -
     override = dict(
         config,
         runArgs=list(REQUIRED),
-        mounts=mounts,
-        workspaceMount=",".join(f"{k}={v}" for k, v in workspace.items()),
+        # The CLI's object form cannot express read-only. Its string form is
+        # passed to Podman unchanged.
+        mounts=[mount_string(m) if "readonly" in m else m for m in mounts],
+        workspaceMount=mount_string(workspace),
     )
     if image:
         override["runArgs"].extend(["--pull=never", f"--workdir={project}"])

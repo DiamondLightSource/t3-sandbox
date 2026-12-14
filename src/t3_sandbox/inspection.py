@@ -114,6 +114,8 @@ def check_inspection(plan: Plan, data: list[Config]) -> None:
             kind = mount["Type"]
             if kind != approved["type"]:
                 raise RefusalError("Mount type changed")
+            if approved.get("readonly") and mount["RW"] is not False:
+                raise RefusalError("Expected a read-only mount")
             if kind == "bind":
                 source = Path(mount["Source"])
                 if not source.is_absolute():

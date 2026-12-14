@@ -219,8 +219,10 @@ def approve(
         )
     _show_inputs(plan, output)
     for mount in plan.mounts:
+        mode = " (read-only)" if mount.get("readonly") else ""
         print(
-            f"{mount['type']} {ascii(mount['source'])} -> {ascii(mount['target'])}",
+            f"{mount['type']} {ascii(mount['source'])} -> {ascii(mount['target'])}"
+            + mode,
             file=output,
         )
     print("Podman", *plan.override["runArgs"], file=output)
