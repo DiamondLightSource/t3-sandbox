@@ -9,10 +9,6 @@ on:
       - '[0-9]+.[0-9]+.[0-9]+a[0-9]+'
       - '[0-9]+.[0-9]+.[0-9]+b[0-9]+'
       - '[0-9]+.[0-9]+.[0-9]+rc[0-9]+'
-      - 'image-[0-9]+.[0-9]+.[0-9]+'
-      - 'image-[0-9]+.[0-9]+.[0-9]+a[0-9]+'
-      - 'image-[0-9]+.[0-9]+.[0-9]+b[0-9]+'
-      - 'image-[0-9]+.[0-9]+.[0-9]+rc[0-9]+'
   pull_request:
   merge_group:
 
@@ -45,9 +41,17 @@ jobs:
   dist:
     uses: ./.github/workflows/_dist.yml
 
-  pypi:
+  container:
     needs: [dist, test, docs, lint]
-    if: github.ref_type == 'tag' && !startsWith(github.ref_name, 'image-')
+    uses: ./.github/workflows/_container.yml
+    permissions:
+      contents: read
+      packages: write
+
+  pypi:
+    # The launcher pulls the image with its own version, so publish that first.
+    needs: container
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -66,7 +70,7 @@ jobs:
           attestations: false
 
   release:
-    needs: [dist, test, docs, lint]
+    needs: container
     if: github.ref_type == 'tag'
     uses: ./.github/workflows/_release.yml
     permissions:

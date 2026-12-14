@@ -1,0 +1,82 @@
+on:
+  workflow_call:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      IMAGE: localhost/t3-sandbox:${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and test under rootless Podman
+        run: |
+          command -v podman || sudo apt-get install -y podman
+          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
+          version=dev
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then version="$GITHUB_REF_NAME"; fi
+          podman build --ignorefile Dockerfile.dockerignore --target runtime \
+            --build-arg IMAGE_VERSION="$version" --build-arg IMAGE_REVISION="$GITHUB_SHA" -t "$IMAGE" .
+          test "$(podman image inspect --format '{{.Architecture}}' "$IMAGE")" = "${{ matrix.arch }}"
+          bash container/smoke.sh
+      - uses: astral-sh/setup-uv@v10.3.2
+        if: matrix.arch == 'amd64'
+      - name: Check launcher worktree pruning and recreation
+        if: matrix.arch == 'amd64'
+        run: |
+          image_id=$(podman image inspect --format '{{.Id}}' "$IMAGE")
+          T3_TEST_IMAGE_ID="$image_id" uv run --locked pytest tests/image_host.py
+      - name: Save tested image for release
+        if: github.ref_type == 'tag'
+        run: podman save -o image.tar "$IMAGE"
+      - uses: actions/upload-artifact@v7
+        if: github.ref_type == 'tag'
+        with:
+          name: image-${{ matrix.arch }}
+          path: image.tar
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: image-*
+      - name: Publish the two tested images under the release version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          command -v podman || sudo apt-get install -y podman
+          podman manifest create localhost/release
+          for arch in amd64 arm64; do
+            podman load -i "image-$arch/image.tar"
+            rm "image-$arch/image.tar"
+            podman manifest add localhost/release "containers-storage:localhost/t3-sandbox:$arch"
+          done
+          podman manifest inspect localhost/release |
+            jq -e '[.manifests[].platform.architecture] | sort == ["amd64", "arm64"]'
+          echo "$GH_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # The launcher pulls the tag matching its own version.
+          ref="docker://ghcr.io/diamondlightsource/t3-sandbox:$GITHUB_REF_NAME"
+          if skopeo inspect --raw "$ref" >/dev/null 2>&1; then
+            echo "$ref is already published. Tag a new version" >&2
+            exit 1
+          fi
+          podman manifest push --all localhost/release "$ref"

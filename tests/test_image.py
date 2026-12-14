@@ -154,10 +154,44 @@ print(json.dumps(dict(outcome="success", containerId={CID!r}, remoteUser="root",
     assert Path(command[command.index("--config") + 1]).parent == other
 
 
-@pytest.mark.parametrize("value", [None, "latest", "localhost/image:test", "abc"])
-def test_no_project_pin(value: str | None) -> None:
+@pytest.mark.parametrize("value", ["latest", "localhost/image:test", "abc"])
+def test_no_project_pin(value: str) -> None:
     with pytest.raises(RefusalError, match="image ID"):
         image.local_image(value)
+
+
+@pytest.mark.parametrize("present", [True, False])
+def test_release_image(monkeypatch: pytest.MonkeyPatch, present: bool) -> None:
+    ref = "ghcr.io/diamondlightsource/t3-sandbox:0.1.0b3"
+    pull = Mock(return_value=Mock(returncode=0))
+
+    def podman(*args: str, optional: bool = False) -> str | None:
+        if args[:2] == ("image", "inspect"):
+            assert args[-1] == ref
+            return IMAGE
+        assert args in (("image", "exists", ref), ("image", "exists", IMAGE))
+        return "" if present or args[-1] == IMAGE else None
+
+    monkeypatch.setattr(image, "version", Mock(return_value="0.1.0b3"))
+    monkeypatch.setattr(image, "podman", podman)
+    monkeypatch.setattr(image.subprocess, "run", pull)
+    assert image.local_image(None) == IMAGE
+    if present:
+        pull.assert_not_called()
+        return
+    pull.assert_called_once_with(["podman", "pull", ref], stdin=subprocess.DEVNULL)
+    pull.return_value.returncode = 125
+    with pytest.raises(RefusalError, match="Cannot pull"):
+        image.local_image(None)
+
+
+@pytest.mark.parametrize("release", ["0.1.1.dev5+g1234567", "0.1.0b3+d20261214"])
+def test_development_version_has_no_image(
+    monkeypatch: pytest.MonkeyPatch, release: str
+) -> None:
+    monkeypatch.setattr(image, "version", Mock(return_value=release))
+    with pytest.raises(RefusalError, match="--local-image"):
+        image.local_image(None)
 
 
 def test_marker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

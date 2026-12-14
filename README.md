@@ -15,25 +15,27 @@ later execute. All projects and agents share writable login and startup
 state in `~/.config/terminal-config`. Changes can affect other sessions and
 host tools that use it. See the threat model in `docs/threat-model.md`.
 
-Install once from a trusted checkout. Keep the launcher and its Python
+Install the released beta. Keep the launcher and its Python
 environment outside every writable bind, including the **parent** directory
 mounted by many DLS projects. Then launch from the project directory.
 
 ```sh
-uv tool install --link-mode=copy /trusted/t3-sandbox
+uv tool install --link-mode=copy t3-sandbox
 t3-sandbox --version  # Check the installed launcher version
 cd /path/to/project
 t3-sandbox
 ```
 
-After reviewing an update, repeat the install command with `--reinstall`.
-This installs from the package metadata without enforcing the development lockfile.
+If you installed from a checkout, add `--reinstall` once to switch to the
+release. After that, update with `uv tool upgrade t3-sandbox`. Each release has a matching
+image, so update an existing image container with `--image --recreate`.
 
 Review the devcontainer, especially host commands, mounts and builds, before
 approving. A missing, unsupported or declined configuration selects the
 launcher image. Use `--image` to skip project configuration altogether.
-This checkout has **no pinned image**. For fallback, pass a trusted local
-image's full ID with `--local-image ID`. In a trusted Git checkout, image
+The launcher pulls the image released under **its own version** on first use.
+Installs between releases have no image. Build one and pass its full ID with
+`--local-image ID`. In a trusted Git checkout, image
 mode requires `git config --local gc.pruneExpire never`. This retains objects
 needed by hidden worktrees and can increase disk usage. Read “Launcher
 image” in `docs/index.md` for garbage collection precautions and local builds.
@@ -44,15 +46,6 @@ batch Git setup prompt. Start `t3` from the parent so the jail can write to
 all clones. **Python is shared.** `uv sync` can remove another clone's packages
 and `uv venv` can write to a host `.venv`. See “Multiple repositories” in
 `docs/index.md` for isolation with `UV_PROJECT_ENVIRONMENT` and discovery limits.
-
-Once the image beta is published, try it in a project without a devcontainer.
-
-```sh
-ref=ghcr.io/diamondlightsource/t3-sandbox:image-0.1.0b1
-podman pull "$ref" &&
-  image=$(podman image inspect --format '{{.Id}}' "$ref") &&
-  t3-sandbox --local-image "$image"
-```
 
 **The root shell and automatic lifecycle hooks are outside the jail.**
 Anything you run there, including code an agent changed, has the container's
@@ -73,6 +66,7 @@ Use these options with the same host command in the same project directory.
 | Option or command | Effect |
 | --- | --- |
 | `--image` | Select image mode for a shell, `window` or `clean` |
+| `--local-image ID` | Use this local image instead of the released one |
 | `--no-browser` | Skip display checks and automatic windows |
 | `window` | Open the running project's confined window from the host |
 | `--port 3773` | Set the project port. Otherwise reuse the saved port or choose a free one |

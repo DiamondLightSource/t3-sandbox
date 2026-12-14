@@ -21,7 +21,7 @@ jobs:
           uvx --from build pyproject-build
 
       - name: Require distributions matching the Python release tag
-        if: github.ref_type == 'tag' && !startsWith(github.ref_name, 'image-')
+        if: github.ref_type == 'tag'
         run: |
           test -f "dist/t3_sandbox-$GITHUB_REF_NAME.tar.gz"
           test -f "dist/t3_sandbox-$GITHUB_REF_NAME-py3-none-any.whl"

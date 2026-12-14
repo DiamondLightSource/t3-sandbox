@@ -144,8 +144,7 @@ def launch(project: Path, args: argparse.Namespace) -> int:
             reason = str(error)
     if args.recreate and not image:
         raise RefusalError(
-            f"{reason}. To replace the image container, use --image --recreate "
-            "with --local-image ID."
+            f"{reason}. To replace the image container, use --image --recreate."
         )
     print(f"Using the launcher image ({reason}).", flush=True)
     return _mode(project, args, state, browser, True)
@@ -229,7 +228,7 @@ def main() -> int:
     parser.add_argument(
         "--local-image",
         metavar="ID",
-        help="trusted local runtime image ID for image mode",
+        help="image ID to use instead of the one released with this version",
     )
     args = parser.parse_args()
     if args.port is not None and not 1 <= args.port <= 65535:

@@ -1,7 +1,9 @@
 # Default image
 
-Copier’s `docker: false` is intentional. Template 5.6.0 generates a different
-application entrypoint and a competing tag publisher.
+Releases follow the Copier template, with one tag for the image and the Python
+package. `docker: false` is still intentional. The template's own container
+workflow builds amd64 only and tests an application entrypoint.
+`.github/workflows/_container.yml` replaces it.
 
 Build and test from the repository root on a disposable Linux host with
 rootless Podman, user namespaces and /dev/net/tun. The smoke test uses host
@@ -26,7 +28,7 @@ upgrades. There is no separate upstream compatibility guarantee.
 
 ## Launcher contract (#8)
 
-- Keep the launcher on the host. Pin the released image by manifest digest.
+- Keep the launcher on the host. It uses the image tagged with its own version.
   Set `overrideCommand: false` and keep the image entrypoint and sleep command.
   Tini reaps children and forwards stop signals to the process group.
   Wait with a timeout for `/run/t3-sandbox-ready`. Its single line contains
@@ -75,34 +77,22 @@ volume and move the link aside without following it, then restart.
 
 ## Release
 
-1. The repository owner enables Pages from the root of `gh-pages` and
-   protects the `image-release` environment with required reviewers and
-   **tag-only** deployment rules matching `image-*`. Protect release tags.
-2. Tag the reviewed commit `image-0.1.0b1`. Wait for CI and the published
-   GitHub prerelease with `docs.zip`. This tag never publishes to PyPI.
-   Run `gh workflow run image.yml --ref image-0.1.0b1` and approve the
-   deployment after both native builds and tests pass.
-3. Make the GHCR package public and verify anonymous access, both platforms
-   and the index digest before pinning it in the launcher.
+Tag the reviewed `main` commit with a version such as `0.1.0b3` and push the
+tag. CI runs every check, builds and tests the image on both architectures,
+then pushes it to `ghcr.io/diamondlightsource/t3-sandbox:0.1.0b3`. Only then
+does it publish the same version to PyPI and create the GitHub release.
+If a step fails, rerun the failed jobs. The workflow refuses to overwrite a
+published image tag, so fix a bad release with a new version.
+
+Before the first tag, the owner adds a pending PyPI trusted publisher for
+`t3-sandbox` (owner `DiamondLightSource`, repository `t3-sandbox`, workflow
+`ci.yml`, environment `release`). After the first push, make the GHCR package
+public if needed. Enable Pages from the root of `gh-pages` to serve the docs.
+Anyone who can push a version tag can release. Consider a
+tag ruleset. Check that a release can be pulled without logging in.
 
 ```sh
-image=ghcr.io/diamondlightsource/t3-sandbox:image-0.1.0b1
-skopeo inspect --no-creds --raw "docker://$image" > index.json &&
-  jq -e '[.manifests[].platform.architecture] | sort == ["amd64","arm64"]' index.json &&
-  skopeo manifest-digest index.json
-podman pull "$image"
+skopeo inspect --no-creds --raw docker://ghcr.io/diamondlightsource/t3-sandbox:0.1.0b3 |
+  jq -e '[.manifests[].platform.architecture] | sort == ["amd64","arm64"]'
+uvx t3-sandbox@0.1.0b3 --version
 ```
-
-Only manual dispatch on a published image tag can push. The workflow checks
-approval, environment protections and the release commit, then publishes
-the tested archives under that same tag. An existing tag or inconclusive
-registry lookup blocks publication. Keep other writers off this package
-because the check and push are separate.
-
-After the digest pin is reviewed and merged, the owner sets up the `release`
-environment with reviewers and numeric tag rules, and a pending PyPI trusted
-publisher for `t3-sandbox` (owner `DiamondLightSource`, repository `t3-sandbox`,
-workflow `ci.yml`, environment `release`). Tag that commit `0.1.0b1`, approve
-the Python deployment and verify the wheel and sdist on PyPI and the GitHub
-prerelease. Check the installed command with
-`uvx --from t3-sandbox==0.1.0b1 t3-sandbox --help`.
