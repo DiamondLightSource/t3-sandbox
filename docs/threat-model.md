@@ -25,6 +25,9 @@ untrusted inputs.
   Hooks from the project, image or Features can run automatically as
   container root on creation, startup or attachment, including on reuse.
   Review changes before reopening. Avoid concurrent edits during launch.
+- The launcher pulls its image by version tag, without checking a digest.
+  Anyone who can write to the GitHub package could replace that tag before
+  your first pull. An image already in local storage is not pulled again.
 - Keep secrets out of build arguments and environment settings. Substitution
   can put host values into temporary override files, container metadata,
   logs or image layers. Prompt redaction cannot keep them from project code.

@@ -15,13 +15,11 @@ jobs:
           mv html "$GITHUB_REF_NAME"
           mkdir assets
           python -m zipfile -c assets/docs.zip "$GITHUB_REF_NAME"
-          version=${GITHUB_REF_NAME#image-}
-          if [[ "$version" =~ (a|b|rc)[0-9]+$ ]]; then
+          if [[ "$GITHUB_REF_NAME" =~ (a|b|rc)[0-9]+$ ]]; then
             echo "PRERELEASE=true" >> "$GITHUB_ENV"
           fi
 
       - uses: actions/download-artifact@v8
-        if: "!startsWith(github.ref_name, 'image-')"
         with:
           name: dist
           path: assets

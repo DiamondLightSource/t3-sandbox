@@ -2,20 +2,37 @@
 
 import json
 import re
+import subprocess
 import sys
+from importlib.metadata import version
 from pathlib import Path
 
 from .config import Config, Plan, RefusalError, prepare, project_key
 from .engine import podman
 from .worktrees import linked_admin, private_registry
 
+REPOSITORY = "ghcr.io/diamondlightsource/t3-sandbox"
 
-def local_image(value: str | None) -> str:
-    if not value:
+
+def release_image() -> str:
+    """Return the ID of the image released with this launcher, pulled if missing."""
+    release = version("t3-sandbox")
+    if not re.fullmatch(r"\d+\.\d+\.\d+((a|b|rc)\d+)?", release):
         raise RefusalError(
-            "No image digest pinned yet. Pull or build a trusted runtime image "
+            f"No image is published for development version {release}. Build one "
             "and pass --local-image with its full Podman image ID."
         )
+    ref = f"{REPOSITORY}:{release}"
+    if podman("image", "exists", ref, optional=True) is None:
+        print(f"Pulling {ref}", flush=True)
+        # Show Podman's progress. Large layers can take several minutes.
+        if subprocess.run(["podman", "pull", ref], stdin=subprocess.DEVNULL).returncode:
+            raise RefusalError(f"Cannot pull {ref}. Check the error above and retry")
+    return podman("image", "inspect", "--format", "{{.Id}}", ref) or ""
+
+
+def local_image(value: str | None) -> str:
+    value = value or release_image()
     image = value.removeprefix("sha256:")
     if not re.fullmatch("[0-9a-f]{64}", image):
         raise RefusalError("Use a full local Podman image ID, not a tag")

@@ -5,9 +5,9 @@ from os import environ
 
 project = "t3-sandbox"
 
-# Match the directory published by the Pages workflow, including tag prefixes.
+# Match the directory published by the Pages workflow.
 ref = environ.get("GITHUB_REF_NAME", "main")
-version = ref.removeprefix("image-")
+version = ref
 release = (
     version
     if environ.get("GITHUB_REF_TYPE") == "tag"
