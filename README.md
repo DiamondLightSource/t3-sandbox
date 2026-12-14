@@ -77,8 +77,9 @@ Use these options with the same host command in the same project directory.
 
 Image and project containers have separate threads, worktrees and saved ports.
 Image recreation requires `--image --recreate`. Switching to or from
-`--workspaces` also needs `--recreate`. Use `window --image` and `clean --image` after an image fallback. Without
-`--image`, these commands always target project mode.
+`--workspaces` also needs `--recreate`. Use `window --image` and
+`clean --image` after an image fallback. Without `--image`, these commands
+always target project mode.
 
 Close all project shells before recreating or cleaning. Both operations lose
 manual installs. The window checks that the project container owns the port.

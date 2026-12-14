@@ -410,7 +410,11 @@ def test_mount_point_change_needs_recreate(
     monkeypatch.setattr(container, "devcontainer", Mock(return_value=[]))
     monkeypatch.setattr(container, "podman", podman)
     monkeypatch.setattr(container, "_up", up)
-    monkeypatch.setattr(container, "inspect", Mock(return_value={"State": {}}))
+
+    def inspect(*args: object) -> dict[str, object]:
+        return {"State": {}, "Config": {"WorkingDir": started[-1]}}
+
+    monkeypatch.setattr(container, "inspect", inspect)
     for name in ("check_inspection", "wait_ready", "_identity"):
         monkeypatch.setattr(container, name, Mock())
 
@@ -420,8 +424,10 @@ def test_mount_point_change_needs_recreate(
         ).workspace
 
     assert launch() == str(project)
-    with pytest.raises(RefusalError, match="--image --recreate"):
+    with pytest.raises(RefusalError, match="Launch without --workspaces"):
         launch(workspaces=True)
     assert launch(workspaces=True, recreate=True) == "/workspaces"
-    with pytest.raises(RefusalError, match="--image --recreate"):
+    with pytest.raises(RefusalError, match="Launch with --workspaces"):
         launch()
+    with pytest.raises(RefusalError, match="another image"):
+        container.provision(project, image=True, local_image="c" * 64, workspaces=True)

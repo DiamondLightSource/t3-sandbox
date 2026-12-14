@@ -18,14 +18,18 @@ mkdir -p "$state"/{project,login,cache,t3}
 # As the launcher sets it: per path in the container.
 venv=/cache/venv-for$state/project
 
+options=(
+    --network=host --device /dev/net/tun
+    --security-opt label=disable --security-opt 'unmask=/proc/*'
+    -v "$state/login:/user-terminal-config" -v "$state/t3:/root/.t3"
+    -v "$state/cache:/cache" -v "$state/project:$state/project"
+    -e VIRTUAL_ENV="$venv" -e UV_PROJECT_ENVIRONMENT="$venv"
+    -e EXPECTED_DIR="$state/project" -w "$state/project"
+)
+
 run_image() {
     # shellcheck disable=SC2016  # Check the current container on every start.
-    podman run --rm -t --network=host --device /dev/net/tun \
-        --security-opt label=disable --security-opt 'unmask=/proc/*' \
-        -v "$state/login:/user-terminal-config" -v "$state/t3:/root/.t3" \
-        -v "$state/cache:/cache" -v "$state/project:$state/project" \
-        -e VIRTUAL_ENV="$venv" -e UV_PROJECT_ENVIRONMENT="$venv" \
-        -e EXPECTED_DIR="$state/project" -w "$state/project" "$IMAGE" bash -euc '
+    podman run --rm -t "${options[@]}" "$IMAGE" bash -euc '
             ready=/run/t3-sandbox-ready
             test "$(wc -l < "$ready")" -eq 1
             started=$(cut -d " " -f 22 /proc/1/stat)
@@ -113,3 +117,62 @@ PROBE
     test -f sync-ok
     test ! -e .venv
 '
+
+# Startup runs as root outside the jail, so it must ignore project uv
+# settings, including a .python-version naming an agent's script.
+cat >run-me <<'SCRIPT'
+#!/bin/sh
+touch "$(dirname "$0")/ran"
+SCRIPT
+chmod +x run-me
+echo "$state/project/run-me" >.python-version
+rm -rf "$state/cache/venv-for$state/project"
+# shellcheck disable=SC2016  # Expanded inside the container.
+run_image '
+    test ! -e ran
+    python -c "import sys; assert sys.version_info[:2] == (3, 14)"
+'
+test ! -e ran
+
+# Nor may it run commands an agent plants in the venv, even when the
+# project asks for a Python the bundled 3.14 does not satisfy. Restart the
+# same container, as the launcher does.
+cat >pyproject.toml <<'TOML'
+[project]
+name = "image-check"
+version = "0"
+requires-python = "==3.12.*"
+TOML
+rm .python-version
+cid=$(podman run -d "${options[@]}" "$IMAGE")
+trap 'podman rm -f -t 0 "$cid" >/dev/null; rm -rf "$state"' EXIT
+wait_ready() {
+    for _ in {1..120}; do
+        # shellcheck disable=SC2016  # Expanded inside the container.
+        if podman exec "$cid" bash -c 'test "$(cat /run/t3-sandbox-ready)" = "$(
+            readlink /proc/self/ns/pid) $(cut -d " " -f 22 /proc/1/stat)"' 2>/dev/null; then
+            return
+        fi
+        sleep 1
+    done
+    echo "Image smoke failed: container not ready" >&2
+    exit 1
+}
+wait_ready
+# shellcheck disable=SC2016  # Expanded inside the container.
+podman exec "$cid" bash -euc '
+    rm "$VIRTUAL_ENV/bin/python"
+    for name in python3 python3.12; do
+        rm -f "$VIRTUAL_ENV/bin/$name"
+        printf "#!/bin/sh\ntouch %s/planted\n" "$EXPECTED_DIR" >"$VIRTUAL_ENV/bin/$name"
+        chmod +x "$VIRTUAL_ENV/bin/$name"
+    done
+'
+podman restart -t 0 "$cid" >/dev/null
+wait_ready
+# shellcheck disable=SC2016  # Expanded inside the container.
+podman exec "$cid" bash -euc '
+    test ! -e planted
+    "$VIRTUAL_ENV/bin/python" -c "import sys; assert sys.version_info[:2] == (3, 14)"
+'
+test ! -e planted

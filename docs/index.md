@@ -43,9 +43,16 @@ folder's own: `/root/.t3` for T3's threads, settings and worktrees, and
 `/cache` for uv's cache and the venv. `VIRTUAL_ENV` and
 `UV_PROJECT_ENVIRONMENT` are `/cache/venv-for<path>`. Startup creates that
 venv with `uv venv` when it has no `python`, best effort, and links
-`/opt/venv` to it. Beyond that, manage Git and Python yourself: `uv sync`,
-`uv run` and `uv python install` work as usual. Set your host Git name and
-email before launching.
+`/opt/venv` to it. Startup always builds this venv with the bundled Python
+3.14 and ignores project settings, including `requires-python` and
+`.python-version`. Beyond that, manage Git and Python yourself. `uv sync` and
+`uv run` then follow the project, and replace the venv if it needs another
+Python. Interpreters live in
+`/opt/uv-python`, which is read-only in the jail, so run `uv python install`,
+or a `uv sync` that needs an interpreter not yet installed, from the
+container's root shell. Those interpreters are lost on `--recreate`, and a
+venv built on one is then recreated empty at the next start. Set your host
+Git name and email before launching.
 
 A parent folder of clones, such as `~/code`, is an ordinary folder. Start `t3`
 from it so the jail can write to every clone. All clones then share one
@@ -58,9 +65,10 @@ workdir. It implies `--image`. DLS devcontainers mount `~/work` at
 `/workspaces`, so launching from `~/work` with `--workspaces` gives worktree
 paths that also resolve in those devcontainers. The container's settings
 include the mount point, so switching to or from `--workspaces` stops with a
-message: replace the container with `--image --recreate`, adding
-`--workspaces` if you want it. `window` and `clean` find the same container
-with either option.
+message. Launch as before to keep the container, or move it with
+`--image --recreate`, adding `--workspaces` if you want it. Earlier threads
+and T3 worktrees still point at the old path after a move. `window` and
+`clean` find the same container with either option.
 
 Startup waits up to five minutes for a marker matching the current PID
 namespace and Tini start time. Use `--image --recreate` to replace an image
@@ -78,11 +86,21 @@ of a worktree left unused for three months; in the project,
 project's own `.git`. Uncommitted work in a T3 worktree is lost with
 `clean --threads`.
 
+The reverse holds too. Inside the container, host worktrees at paths it
+cannot see look prunable. With `--workspaces` that is every worktree
+registered at a host path. `git worktree prune` in the container drops their
+registrations, and so can `git gc` there. `gc.worktreePruneExpire never`
+stops `git gc`, but not an explicit prune.
+
 ### Upgrading from 0.1.0b3
 
-Older image containers had private Git worktree volumes. Recreate each one
-with `--image --recreate`. Remove the old volumes by hand once you no longer
-need the worktrees in them:
+Older image containers kept the Git state of T3 worktrees in private
+`t3-sandbox-git-*` volumes, which this version no longer mounts. Commit or
+push work in those worktrees first, then recreate each container with
+`--image --recreate`. Afterwards you can remove
+`.git/worktrees/.t3-sandbox/locked` and, if you set it only for t3-sandbox,
+`git config --unset gc.pruneExpire` in each checkout. Remove the old volumes
+by hand:
 
 ```sh
 podman volume ls -q --filter name=t3-sandbox-git- | xargs -r podman volume rm

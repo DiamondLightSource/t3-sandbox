@@ -87,7 +87,7 @@ echo one > /root/.t3/worktrees/test/one/pending
         )
         assert not (repo / "ran").exists()
         assert start(recreate=True) == str(repo)
-        with pytest.raises(RefusalError, match="--image --recreate"):
+        with pytest.raises(RefusalError, match="Launch without --workspaces"):
             start(workspaces=True)
         assert start(workspaces=True, recreate=True) == "/workspaces"
         cid = container.provision(repo, image=True, local_image=pin, workspaces=True).id

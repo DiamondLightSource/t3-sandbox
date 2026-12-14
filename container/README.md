@@ -52,9 +52,18 @@ upgrades. There is no separate upstream compatibility guarantee.
 As in claude-sandbox, startup makes a venv at `$VIRTUAL_ENV` with `uv venv`
 when it has no `python`, and links `/opt/venv` to it (`/opt/venv/bin` is last
 on PATH). This is best effort: a failure is reported and the container still
-starts. The venv is on the cache volume, so it survives `--recreate`. After
-that, Python and Git are yours to manage: run `uv sync`, `uv run` or
-`uv python install` as you would elsewhere.
+starts. Startup runs as root outside the jail, while agents can write the
+project and the venv. So it uses a fixed PATH without `/opt/venv/bin`, runs
+uv from `/` with `--no-config --no-project --no-cache --no-python-downloads`,
+always builds the venv with the bundled Python 3.14 by absolute path, and
+refuses a `$VIRTUAL_ENV` reached through a link. After that, Python and Git
+are yours to manage with `uv sync` and `uv run`, which follow the project.
+
+Interpreters live in `/opt/uv-python` in the container layer, read-only in
+the jail. Install one with `uv python install`, or a `uv sync` that needs it,
+from the root shell. The venv is on the cache volume and survives
+`--recreate`, unless it was built on such an interpreter: that is lost with
+the container, and startup then recreates the venv empty.
 
 ## Release
 

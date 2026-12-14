@@ -367,10 +367,17 @@ def _launch(
         if not recreate:
             if record.read_text() != f"{cid}\n{reuse_key}":
                 if plan.image:
+                    was = data["Config"]["WorkingDir"]
+                    if was != plan.override["workspaceFolder"]:
+                        flag = "with" if was == "/workspaces" else "without"
+                        raise RefusalError(
+                            f"The image container mounts the folder at {was}. "
+                            f"Launch {flag} --workspaces to use it, or move it "
+                            "with --image --recreate."
+                        )
                     raise RefusalError(
                         "The image container was made with another image or "
-                        "mount point. Replace it with --image --recreate, adding "
-                        "--workspaces if you want that mount point."
+                        "launcher version. Replace it with --image --recreate."
                     )
                 raise RefusalError("Devcontainer changed. Recreate it to apply changes")
             check_inspection(plan, [data])
