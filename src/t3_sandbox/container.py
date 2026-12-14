@@ -209,21 +209,22 @@ def _hint(folder: Path, report: bytes) -> str:
 
 
 # Resolved values, such as container environment settings, may contain
-# secrets. Keep the program and subcommand of each logged command, and drop
-# the configuration that builds echo as an image label.
+# secrets. Keep the program and subcommand of each logged command, cut ENV
+# steps after ENV, and drop the configuration a build echoes as a label.
 _COMMAND = re.compile(
     rb"((?:Run|Run in container|Command failed): (?:\S+ ?){0,2}"
-    rb"|LABEL devcontainer\.metadata=).*"
+    rb"|STEP \d+/\d+: ENV |LABEL devcontainer\.metadata=).*"
 )
 
 
 class _Relay:
-    """Copy CLI progress to the terminal line by line, without command arguments."""
+    """Copy CLI progress to the terminal line by line, without resolved values."""
 
     def __init__(self, fd: int) -> None:
         self.fd = fd
         self.partial = b""
         self.ended = False
+        self.hiding: bytes | None = None
 
     def read(self, wait: float) -> None:
         if self.ended:
@@ -238,6 +239,18 @@ class _Relay:
             self.show(line + b"\n")
 
     def show(self, line: bytes) -> None:
+        # A failed command's message continues over lines until its stack
+        # trace or the next log line. Feature option values are indented.
+        if self.hiding == b"failed" and not line.startswith((b"[", b"    at ")):
+            return
+        if self.hiding == b"options" and line[:1].isspace():
+            return
+        self.hiding = None
+        if b"Command failed: " in line:
+            self.hiding = b"failed"
+        elif re.match(rb"(?:\[\S+\] )?Options\s*:\s*$", line):
+            self.hiding = b"options"
+            line = line.rstrip() + b" (hidden)\n"
         with suppress(OSError):
             os.write(2, _COMMAND.sub(rb"\1...", line, count=1))
 
@@ -291,6 +304,7 @@ def _cli_session(
             os.killpg(proc.pid, signal.SIGKILL)
         raise
     finally:
+        relay.flush()
         proc.stderr.close()
         proc.wait(timeout=5)
 

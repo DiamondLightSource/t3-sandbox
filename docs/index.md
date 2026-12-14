@@ -247,9 +247,13 @@ CLI workflow and recreate to apply changes. Provisioning never writes the lock.
 Startup times out after 20 minutes by default. Installation has a separate
 15-minute limit. The devcontainer CLI's progress, including image builds and
 lifecycle hooks, and the installer's output appear on stderr as they run.
-The launcher shortens the commands the CLI logs to their program and
-subcommand, because resolved arguments may contain secrets. Hook and build
-output is shown as written. Errors identify the stage and end with a hint.
+Resolved values may contain secrets, so the launcher cuts the CLI's own log:
+commands it runs keep only their program and subcommand, the rest of a failed
+command's message is dropped, `ENV` build steps and the image metadata label
+lose their values, and Feature option values are hidden. Anything printed by
+project hooks, Dockerfile commands or Feature scripts themselves is shown as
+is, so keep secrets out of what they print. Errors identify the stage and end
+with a hint.
 Hangup and termination interrupt startup and trigger cleanup.
 
 (container-ownership)=
