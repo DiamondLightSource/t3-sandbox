@@ -4,7 +4,6 @@ import shutil
 import subprocess
 import sys
 from copy import deepcopy
-from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 
@@ -617,57 +616,47 @@ def test_project_defaults(project: Path) -> None:
 
 def test_image_environment(project: Path) -> None:
     image = "b" * 64
-    common = project.parent / "main/.git"
     key = "CLAUDE_SANDBOX_ALLOW_WRITE"
+    with pytest.raises(RefusalError, match="Reserved"):
+        prepare(
+            project,
+            project / ".devcontainer/devcontainer.json",
+            {"image": image, "containerEnv": {key: "/other"}},
+            image=True,
+        )
     plan = prepare(
         project,
         project / ".devcontainer/devcontainer.json",
-        {"image": image, "containerEnv": {key: str(common)}},
+        {"image": image, "workspaceFolder": str(project)},
         image=True,
     )
     data = inspected(plan)
     data["Image"] = image
     data["Config"]["WorkingDir"] = str(project)
-    grant = f"{key}={common}"
     defaults = [
-        "PATH=/usr/local/bin:/usr/bin:/bin:/cache/venv/bin",
+        "PATH=/usr/local/bin:/usr/bin:/bin:/opt/venv/bin",
         "UV_CACHE_DIR=/cache/uv",
-        "VIRTUAL_ENV=/cache/venv",
+        f"VIRTUAL_ENV=/cache/venv-for{project}",
     ]
-    data["Config"]["Env"] = defaults + [grant]
+    data["Config"]["Env"] = defaults
     labels = data["Config"]["Labels"]
     labels["devcontainer.metadata"] = json.dumps(
-        [
-            {"remoteUser": "root"},
-            {"containerEnv": {key: str(common)}, "overrideCommand": False},
-        ]
+        [{"remoteUser": "root"}, {"overrideCommand": False}]
     )
     check_inspection(plan, [data])
     for setting in (
-        {"containerEnv": {key: str(common) + "/other"}},
-        {"remoteEnv": {key: str(common)}},
+        {"containerEnv": {key: "/other"}},
+        {"remoteEnv": {key: "/other"}},
         {"containerEnv": {"IS_SANDBOX": "1"}},
     ):
         bad = deepcopy(data)
         bad["Config"]["Labels"]["devcontainer.metadata"] = json.dumps([setting])
         with pytest.raises(RefusalError, match="Reserved"):
             check_inspection(plan, [bad])
-    for extra in (
-        [],
-        [grant, grant],
-        [grant, "CLAUDE_SANDBOX_T3_AGENTS=pi"],
-        [grant + "/other"],
-        [None],
-    ):
+    for extra in ([f"{key}=/other"], ["CLAUDE_SANDBOX_T3_AGENTS=pi"], [None]):
         data["Config"]["Env"] = defaults + extra
         with pytest.raises(RefusalError):
             check_inspection(plan, [data])
-    data["Config"]["Env"] = defaults
-    standalone = replace(plan, override={"image": image})
-    with pytest.raises(RefusalError, match="Reserved"):
-        check_inspection(standalone, [data])
-    labels.clear()
-    check_inspection(standalone, [data])
 
 
 def test_base_interpreter(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:

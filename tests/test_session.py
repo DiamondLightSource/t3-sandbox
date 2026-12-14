@@ -540,7 +540,11 @@ def test_launch_port_change(
     assert cli.main() == 1
     assert "Invalid saved port" in capsys.readouterr().err
     provision.assert_called_once_with(
-        project, recreate=False, image=image, local_image=None
+        project,
+        recreate=False,
+        image=image,
+        local_image=None,
+        workspaces=False,
     )
 
 

@@ -1,6 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 
+# This runs as root outside the jail, while agents can write the project
+# and the venv under /cache. Never search either for commands here. The
+# image PATH, which ends in /opt/venv/bin, returns for the final command.
+image_path=$PATH
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
 ready=/run/t3-sandbox-ready
 rm -f "$ready"
 
@@ -9,50 +15,25 @@ installer=(/usr/libexec/claude-sandbox/venv/bin/python -I -m claude_sandbox.inst
 "${installer[@]}" --probe-userns
 "${installer[@]}" --container-start
 
-# Ignore project download settings during startup. uv still reads
-# requires-python with --no-config, but needs an explicit version pin.
-pin=
-if [[ -f .python-version && ! -L .python-version ]]; then
-    version=$(head -c 129 .python-version)
-    if [[ ${#version} -le 128 && $version =~ ^[[:space:]]*([0-9]+(\.[0-9]+){0,2})[[:space:]]*$ ]]; then
-        pin=${BASH_REMATCH[1]}
-    else
-        echo "t3-sandbox: ignoring .python-version, expected one numeric version" >&2
+# A project venv, as claude-sandbox makes one, always with the bundled
+# Python 3.14. Ignore project files, uv settings and uv's cache, which agents
+# can change. Best effort: after this, Python and Git are the developer's to
+# manage. /opt/venv/bin is on the image PATH.
+venv() {
+    # Never let uv --clear follow a link out of the cache.
+    if [[ $(realpath -m -- "$VIRTUAL_ENV") != "$VIRTUAL_ENV" ]]; then
+        echo "t3-sandbox: $VIRTUAL_ENV is a link; not creating a venv" >&2
+        return 1
     fi
-fi
-
-# A checkout can change the contents of /cache between starts.
-if [[ $VIRTUAL_ENV != /cache/venv || -L /cache || -L "$VIRTUAL_ENV" ]]; then
-    echo "t3-sandbox: unsafe project environment path" >&2
-    exit 1
-fi
-
-# uv refuses to clear a non-venv. Preserve unexpected cache contents.
-if [[ -e "$VIRTUAL_ENV" && ( ! -f "$VIRTUAL_ENV/pyvenv.cfg" ||
-    -L "$VIRTUAL_ENV/pyvenv.cfg" || -L "$VIRTUAL_ENV/bin" ) ]]; then
-    backup=$(mktemp -d /cache/venv-recovery.XXXXXXXX)
-    mv -T -- "$VIRTUAL_ENV" "$backup/venv"
-    echo "t3-sandbox: moved damaged environment to $backup/venv" >&2
-fi
-
-# Try a download only when the project interpreter is missing. Resolve it
-# away from the cache so a failed download cannot clear a usable venv.
-options=(--no-config --managed-python --no-cache)
-find_python() {
-    uv python find "${options[@]}" --system ${pin:+"$pin"} 2>/dev/null
+    local options=(--no-config --no-project --no-cache --no-python-downloads)
+    local python
+    python=$(cd / && uv python find "${options[@]}" --managed-python --system 3.14)
+    (cd / && uv venv "${options[@]}" --quiet --clear --python "$python" "$VIRTUAL_ENV")
 }
-if ! python=$(find_python); then
-    tmp=$(mktemp -d)
-    if ! uv venv "${options[@]}" ${pin:+"--python=$pin"} "$tmp/venv" 2>/dev/null ||
-        ! python=$(find_python); then
-        echo "t3-sandbox: project Python unavailable, using bundled Python 3.14" >&2
-        python=$(uv python find "${options[@]}" --no-project --system 3.14)
-    fi
-    rm -rf "$tmp"
+if [[ ! -x $VIRTUAL_ENV/bin/python ]] && ! venv; then
+    echo "t3-sandbox: could not create a venv at $VIRTUAL_ENV; continuing" >&2
 fi
-if [[ ! "$python" -ef "$VIRTUAL_ENV/bin/python" ]]; then
-    uv venv "${options[@]}" --no-project --no-python-downloads --clear --python "$python" "$VIRTUAL_ENV"
-fi
+ln -sfn "$VIRTUAL_ENV" /opt/venv
 
 # The launcher can reject a previous start's marker even before this script runs.
 namespace=$(readlink /proc/self/ns/pid)
@@ -60,4 +41,5 @@ namespace=$(readlink /proc/self/ns/pid)
 started=$(awk '{print $22}' /proc/1/stat)
 [[ $started =~ ^[0-9]+$ ]]
 printf '%s %s\n' "$namespace" "$started" > "$ready"
+export PATH=$image_path
 exec "$@"

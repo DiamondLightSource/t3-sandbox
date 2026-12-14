@@ -22,11 +22,12 @@ RUN echo "claude-sandbox==${SANDBOX_WHEEL_VERSION} --hash=sha256:87056f53a327b1f
     && apt-get install -y --no-install-recommends tini && test -x /usr/bin/tini \
     && apt-get dist-clean
 
-# Preserve the sandbox shims' precedence over writable project commands.
+# The launcher sets VIRTUAL_ENV per mount point (/cache/venv-for<path>).
+# start.sh links /opt/venv to it. Keep the sandbox shims ahead on PATH.
 ENV UV_CACHE_DIR=/cache/uv \
     UV_PROJECT_ENVIRONMENT=/cache/venv \
     VIRTUAL_ENV=/cache/venv \
-    PATH="${PATH}:/cache/venv/bin"
+    PATH="${PATH}:/opt/venv/bin"
 
 COPY container/start.sh /usr/local/bin/t3-sandbox-start
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/bin/bash", "/usr/local/bin/t3-sandbox-start"]

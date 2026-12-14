@@ -3,7 +3,6 @@
 import argparse
 import fcntl
 import os
-import re
 import shutil
 import socket
 import subprocess
@@ -93,24 +92,7 @@ def clean(project: Path, record: Path, threads: bool, image: bool = False) -> in
     podman("rm", "-f", "-t", "5", cid)
     record.unlink()
     if threads:
-        key = project_key(project, image)
-        podman("volume", "rm", f"t3-sandbox-{key}")
-        if image:
-            # Exit 1 means the registry was absent (e.g. a non-Git folder).
-            registry = f"t3-sandbox-git-{key}"
-            # Include removed or renamed children, even after recreation.
-            pattern = f"^{registry}-[0-9a-f]{{64}}$"
-            names = podman("volume", "ls", "-q", "--filter", f"name={pattern}")
-            for name in (names or "").splitlines():
-                if re.fullmatch(pattern, name):
-                    podman("volume", "rm", name)
-            podman(
-                "volume",
-                "rm",
-                registry,
-                optional=True,
-                action=f"T3 data deleted. Running podman volume rm {registry}",
-            )
+        podman("volume", "rm", f"t3-sandbox-{project_key(project, image)}")
     else:
         print("Removed the project container. Kept T3 threads and worktrees.")
     return 0
@@ -133,7 +115,8 @@ def launch(project: Path, args: argparse.Namespace) -> int:
     if args.action != "shell":
         return _mode(project, args, state, browser, image)
     if image:
-        reason = "requested with --image"
+        flag = "workspaces" if getattr(args, "workspaces", False) else "image"
+        reason = f"requested with --{flag}"
     elif config_file(project) is None:
         reason = "no project devcontainer"
     else:
@@ -191,6 +174,7 @@ def _mode(
                 recreate=args.recreate,
                 image=image,
                 local_image=args.local_image,
+                workspaces=getattr(args, "workspaces", False),
             )
             ports.write_text(str(port))
             fcntl.flock(lease, fcntl.LOCK_SH)
@@ -229,7 +213,13 @@ def main() -> int:
         metavar="ID",
         help="image ID to use instead of the one released with this version",
     )
+    parser.add_argument(
+        "--workspaces",
+        action="store_true",
+        help="mount the folder at /workspaces (implies --image)",
+    )
     args = parser.parse_args()
+    args.image = args.image or args.workspaces
     if args.port is not None and not 1 <= args.port <= 65535:
         parser.error("--port must be 1-65535")
     if args.action != "shell" and (

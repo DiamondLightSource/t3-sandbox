@@ -5,19 +5,16 @@ from pathlib import Path
 from typing import cast
 
 from .config import (
-    WRITE_GRANT,
     Config,
     Plan,
     RefusalError,
     check_environment,
     check_socket,
-    image_grant,
     reserved_setting,
 )
-from .worktrees import check_registry
 
 
-def _check_metadata(plan: Plan, config: Config, grant: str | None) -> None:
+def _check_metadata(plan: Plan, config: Config) -> None:
     if config["User"] not in ("", "0", "root"):
         raise RefusalError("Container must run as root")
     labels = config["Labels"]
@@ -38,7 +35,7 @@ def _check_metadata(plan: Plan, config: Config, grant: str | None) -> None:
     for entry in entries:
         if not isinstance(entry, dict):
             raise RefusalError("Invalid devcontainer metadata")
-        check_environment(cast(Config, entry), grant)
+        check_environment(cast(Config, entry))
         remote = cast(Config, entry).get("remoteUser", remote)
         if not isinstance(remote, str) or not remote:
             raise RefusalError("Invalid remoteUser metadata")
@@ -55,24 +52,24 @@ def check_inspection(plan: Plan, data: list[Config]) -> None:
         container = data[0]
         config = container["Config"]
         if plan.image:
-            if container["Image"] not in (
-                plan.override["image"],
-                "sha256:" + plan.override["image"],
-            ) or config["WorkingDir"] != str(plan.project):
+            if (
+                container["Image"]
+                not in (
+                    plan.override["image"],
+                    "sha256:" + plan.override["image"],
+                )
+                or config["WorkingDir"] != plan.override["workspaceFolder"]
+            ):
                 raise RefusalError("Unexpected launcher image or workdir")
         env = config["Env"]
         if not isinstance(env, list) or not all(
             isinstance(e, str) for e in cast(list[object], env)
         ):
             raise RefusalError("Invalid container environment")
-        grant = image_grant(plan.override, plan.image)
-        settings = [
-            e for e in cast(list[str], env) if reserved_setting(e.partition("=")[0])
-        ]
-        if settings != ([f"{WRITE_GRANT}={grant}"] if grant else []):
-            raise RefusalError("Unexpected jail write grant or other jail setting")
+        if any(reserved_setting(e.partition("=")[0]) for e in cast(list[str], env)):
+            raise RefusalError("Unexpected jail setting")
         host: Config = container["HostConfig"]
-        _check_metadata(plan, config, grant)
+        _check_metadata(plan, config)
         if host["Privileged"] is not False or host["CapAdd"]:
             raise RefusalError("Container has extra privileges")
         for key in ("EffectiveCaps", "BoundingCaps"):
@@ -128,7 +125,5 @@ def check_inspection(plan: Plan, data: list[Config]) -> None:
                 raise RefusalError("Unapproved named volume")
         if expected:
             raise RefusalError("Missing approved mounts")
-        if plan.image:
-            check_registry(plan, host.get("Binds") or [])
     except (KeyError, TypeError, OSError):
         raise RefusalError("Invalid inspection or unexpected mount") from None

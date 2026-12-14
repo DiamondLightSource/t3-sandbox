@@ -13,7 +13,6 @@ from typing import Any, cast
 from uuid import uuid4
 
 Config = dict[str, Any]
-WRITE_GRANT = "CLAUDE_SANDBOX_ALLOW_WRITE"
 LOGIN = "/user-terminal-config"
 STATE = "/root/.t3"
 RUN = "/run/user/t3-sandbox"
@@ -262,14 +261,7 @@ def reserved_setting(name: str) -> bool:
     )
 
 
-def image_grant(config: Config, image: bool) -> str | None:
-    env = config.get("containerEnv", {})
-    if image and isinstance(env, dict):
-        return cast(Config, env).get(WRITE_GRANT)
-    return None
-
-
-def check_environment(config: Config, grant: str | None = None) -> None:
+def check_environment(config: Config) -> None:
     for key in ("remoteEnv", "containerEnv"):
         if not isinstance(config.get(key, {}), dict):
             raise RefusalError(f"Invalid {key}")
@@ -277,12 +269,7 @@ def check_environment(config: Config, grant: str | None = None) -> None:
         for name in env:
             if "=" in name or "$" in name or "\0" in name:
                 raise RefusalError("Invalid environment name")
-            if reserved_setting(name) and not (
-                grant
-                and key == "containerEnv"
-                and name == WRITE_GRANT
-                and env[name] == grant
-            ):
+            if reserved_setting(name):
                 if name == "CLAUDE_SANDBOX_NO_FORGE":
                     raise RefusalError(
                         "Reserved jail environment setting CLAUDE_SANDBOX_NO_FORGE. "
@@ -342,7 +329,7 @@ def prepare(project: Path, file: Path, config: Config, *, image: bool = False) -
     for key in ("runArgs", "mounts"):
         if not isinstance(config.get(key, []), list):
             raise RefusalError(f"Invalid {key}")
-    check_environment(config, image_grant(config, image))
+    check_environment(config)
     root = _run_args(config.get("runArgs", []))
     workspace = mount_fields(
         config.get(
@@ -360,9 +347,7 @@ def prepare(project: Path, file: Path, config: Config, *, image: bool = False) -
     mounts = [m for m in mounts if m["target"] not in (LOGIN, STATE)]
     if not image and any(
         m["type"] == "volume"
-        and m["source"].startswith(
-            ("t3-sandbox-image-", "t3-sandbox-cache-image-", "t3-sandbox-git-image-")
-        )
+        and m["source"].startswith(("t3-sandbox-image-", "t3-sandbox-cache-image-"))
         for m in mounts
     ):
         raise RefusalError("Launcher image volumes are private")
@@ -397,7 +382,7 @@ def prepare(project: Path, file: Path, config: Config, *, image: bool = False) -
         workspaceMount=mount_string(workspace),
     )
     if image:
-        override["runArgs"].extend(["--pull=never", f"--workdir={project}"])
+        override["runArgs"].extend(["--pull=never", f"--workdir={workspace['target']}"])
     if root:
         override["containerUser"] = "root"
     if "containerUser" in override:
