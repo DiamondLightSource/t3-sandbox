@@ -93,12 +93,14 @@ def interrupts(action: str) -> Generator[None, None, None]:
             signal.signal(sig, handler)
 
 
-def _install(cid: str) -> None:
+def _install(cid: str) -> bool:
+    """Return whether the installer ran, replacing /etc/claude-sandbox.conf."""
+
     def available(script: str) -> bool:
         return podman("exec", cid, "sh", "-c", script, optional=True) is not None
 
     if available(f"({READY}) || exit 1"):
-        return
+        return False
     if not available("command -v apt-get || exit 1"):
         raise RefusalError("Expected a Debian or Ubuntu devcontainer with apt-get")
     if not available("command -v uvx || exit 1"):
@@ -132,6 +134,17 @@ def _install(cid: str) -> None:
             "Pinned sandbox or T3 Code installation incomplete. Check GitHub "
             "release access and the installed T3 binary and managed policy."
         )
+    return True
+
+
+def _project_conf(cid: str, project: Path) -> None:
+    # The installer writes the conf bundled in its wheel over any project
+    # conf a lifecycle hook installed. The approval fingerprint covers this file.
+    conf = project / ".devcontainer/claude-sandbox.conf"
+    if conf.is_symlink() or not conf.is_file():
+        return
+    podman("cp", str(conf), f"{cid}:/etc/claude-sandbox.conf")
+    podman("exec", cid, "chmod", "0644", "/etc/claude-sandbox.conf")
 
 
 def _identity(cid: str, project: Path) -> None:
@@ -380,8 +393,8 @@ def _launch(
                 READY,
                 action="Checking pinned image tools",
             )
-        else:
-            _install(container.id)
+        elif _install(container.id):
+            _project_conf(container.id, project)
         _identity(container.id, project)
         (folder / "record").write_text(f"{container.id}\n{reuse_key}")
         (folder / "record").replace(record)

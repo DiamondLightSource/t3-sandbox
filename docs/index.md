@@ -220,6 +220,8 @@ Review host binds carefully, especially a workspace that includes sibling
 projects. If the parent directory is mounted, keep the project in a subfolder
 such as `~/code/project` to avoid mounting your whole home directory.
 Symlinks in `.devcontainer` are unsupported.
+After installing claude-sandbox, the launcher copies a project's
+`.devcontainer/claude-sandbox.conf` to the container's `/etc/claude-sandbox.conf`.
 
 Read `initializeCommand` and the scripts it runs before approving. Scripts
 outside `.devcontainer` can change without a configuration change. Avoid

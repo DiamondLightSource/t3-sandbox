@@ -304,7 +304,7 @@ def test_install_rechecks_preserved_binary(monkeypatch: pytest.MonkeyPatch) -> N
 def test_installer_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
     podman = Mock(return_value="ready")
     monkeypatch.setattr(container, "podman", podman)
-    container._install(CID)
+    assert container._install(CID) is False
     podman.assert_called_once()
     podman.return_value = None
     with pytest.raises(RefusalError, match="apt-get"):
@@ -313,6 +313,26 @@ def test_installer_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", Mock(return_value=None))
     with pytest.raises(RefusalError, match="Missing host uv"):
         container._install(CID)
+
+
+def test_project_conf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    podman = Mock(return_value="")
+    monkeypatch.setattr(container, "podman", podman)
+    # A project with a root .devcontainer.json and no .devcontainer folder.
+    container._project_conf(CID, tmp_path)
+    folder = tmp_path / ".devcontainer"
+    folder.mkdir()
+    (tmp_path / "other.conf").write_text("allow-write = /x\n")
+    (folder / "claude-sandbox.conf").symlink_to(tmp_path / "other.conf")
+    container._project_conf(CID, tmp_path)
+    podman.assert_not_called()
+    (folder / "claude-sandbox.conf").unlink()
+    (folder / "claude-sandbox.conf").write_text("workspace-root = /workspaces\n")
+    container._project_conf(CID, tmp_path)
+    assert [c.args for c in podman.call_args_list] == [
+        ("cp", str(folder / "claude-sandbox.conf"), f"{CID}:/etc/claude-sandbox.conf"),
+        ("exec", CID, "chmod", "0644", "/etc/claude-sandbox.conf"),
+    ]
 
 
 def test_bad_cache(plan: Plan, tmp_path: Path) -> None:
@@ -372,8 +392,12 @@ def test_reuse_and_build_approval(
     monkeypatch.setattr(container, "podman", podman)
     monkeypatch.setattr(container, "inspect", inspect)
     monkeypatch.setattr(container, "_up", up)
-    for name in ("check_inspection", "_install", "_identity"):
+    for name in ("check_inspection", "_identity"):
         monkeypatch.setattr(container, name, Mock())
+    install = Mock(return_value=True)
+    conf = Mock()
+    monkeypatch.setattr(container, "_install", install)
+    monkeypatch.setattr(container, "_project_conf", conf)
 
     def launch(display: str, *, recreate: bool = False, answer: str = "yes") -> None:
         monkeypatch.setenv("DISPLAY", display)
@@ -403,6 +427,11 @@ def test_reuse_and_build_approval(
         launch(":2")
     assert builds == [True, False, False, False, True]
     assert removals == [CID]
+    # The project conf follows each installer run, never a ready container.
+    assert conf.call_args_list == [((CID, plan.project),)] * install.call_count
+    install.return_value = False
+    launch(":2", recreate=True)
+    assert conf.call_count == install.call_count - 1
 
 
 @pytest.mark.parametrize("sig", [signal.SIGHUP, signal.SIGTERM])
