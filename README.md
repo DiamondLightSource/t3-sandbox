@@ -36,17 +36,16 @@ An unsupported one stops with the reason. Use `--image` to skip project
 configuration altogether.
 The launcher pulls the image released under **its own version** on first use.
 Installs between releases have no image. Build one and pass its full ID with
-`--local-image ID`. In a trusted Git checkout, image
-mode requires `git config --local gc.pruneExpire never`. This retains objects
-needed by hidden worktrees and can increase disk usage. Read “Launcher
-image” in `docs/index.md` for garbage collection precautions and local builds.
+`--local-image ID`.
 
-You can also launch from a non-Git directory of trusted clones, such as
-`~/code`. One image server covers the entire writable directory. Review the
-batch Git setup prompt. Start `t3` from the parent so the jail can write to
-all clones. **Python is shared.** `uv sync` can remove another clone's packages
-and `uv venv` can write to a host `.venv`. See “Multiple repositories” in
-`docs/index.md` for isolation with `UV_PROJECT_ENVIRONMENT` and discovery limits.
+Image mode is plain, like claude-sandbox's container: it mounts the folder at
+its own path, starts the container and leaves Git and Python to you. Startup
+makes a venv at `/cache/venv-for<path>` if there is none. Any folder works,
+including a parent folder of clones such as `~/code`: start `t3` there and
+the jail can write to all of them. With `--workspaces` the folder is mounted
+at `/workspaces` instead, as DLS devcontainers mount `~/work`, so worktrees
+made there resolve in those devcontainers too. See “Launcher image” in
+`docs/index.md` for T3 worktrees and Git.
 
 **The root shell and automatic lifecycle hooks are outside the jail.**
 Anything you run there, including code an agent changed, has the container's
@@ -67,6 +66,7 @@ Use these options with the same host command in the same project directory.
 | Option or command | Effect |
 | --- | --- |
 | `--image` | Select image mode for a shell, `window` or `clean` |
+| `--workspaces` | Image mode with the folder mounted at `/workspaces` |
 | `--local-image ID` | Use this local image instead of the released one |
 | `--no-browser` | Skip display checks and automatic windows |
 | `window` | Open the running project's confined window from the host |
@@ -76,9 +76,8 @@ Use these options with the same host command in the same project directory.
 | `clean --threads` | Also delete the T3 volume, including uncommitted worktrees, after confirmation. After plain `clean`, launch again first |
 
 Image and project containers have separate threads, worktrees and saved ports.
-Image recreation requires `--image --recreate`. Use unique Git branches across
-checkouts because image containers cannot see other worktree registrations.
-Use `window --image` and `clean --image` after an image fallback. Without
+Image recreation requires `--image --recreate`. Switching to or from
+`--workspaces` also needs `--recreate`. Use `window --image` and `clean --image` after an image fallback. Without
 `--image`, these commands always target project mode.
 
 Close all project shells before recreating or cleaning. Both operations lose

@@ -30,7 +30,6 @@ from .engine import LABEL, adapter, container_id, inspect, podman, wait_ready
 from .image import image_plan
 from .inspection import check_inspection
 from .tools import devcontainer
-from .worktrees import setup_children
 
 SANDBOX = "5.4.0b4"
 T3 = "0.1.16"
@@ -304,7 +303,7 @@ def _up(cli: list[str], plan: Plan, folder: Path, timeout: float) -> Container:
                 result["remoteUser"] not in ("root", "0")
                 or not isinstance(workspace, str)
                 or not workspace.startswith("/")
-                or (plan.image and workspace != str(plan.project))
+                or (plan.image and workspace != plan.override["workspaceFolder"])
                 or cid != (folder / "checked").read_text()
             ):
                 raise RefusalError("Unexpected devcontainer result")
@@ -367,12 +366,16 @@ def _launch(
             )
         if not recreate:
             if record.read_text() != f"{cid}\n{reuse_key}":
+                if plan.image:
+                    raise RefusalError(
+                        "The image container was made with another image or "
+                        "mount point. Replace it with --image --recreate, adding "
+                        "--workspaces if you want that mount point."
+                    )
                 raise RefusalError("Devcontainer changed. Recreate it to apply changes")
             check_inspection(plan, [data])
             stopped = not data["State"]["Running"]
             (folder / "checked").write_text(cid)
-    if plan.image and (not cid or recreate):
-        setup_children(plan)
     if cid and recreate:
         podman("rm", "-f", "-t", "5", cid)
     # Inspection or removing the old container can take several seconds.
@@ -423,6 +426,7 @@ def provision(
     timeout: float = 1200,
     image: bool = False,
     local_image: str | None = None,
+    workspaces: bool = False,
 ) -> Container:
     """Run the approved lifecycle and return the ready container and workspace."""
     project = project.resolve(strict=True)
@@ -446,7 +450,7 @@ def provision(
         with TemporaryDirectory(dir=state) as directory:
             folder = Path(directory)
             if image:
-                plan = image_plan(project, folder, local_image)
+                plan = image_plan(project, folder, local_image, workspaces)
                 cli = devcontainer(folder)
             else:
                 cli = devcontainer(folder)

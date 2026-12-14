@@ -33,7 +33,7 @@ jobs:
           bash container/smoke.sh
       - uses: astral-sh/setup-uv@v10.3.2
         if: matrix.arch == 'amd64'
-      - name: Check launcher worktree pruning and recreation
+      - name: Check launcher image mode
         if: matrix.arch == 'amd64'
         run: |
           image_id=$(podman image inspect --format '{{.Id}}' "$IMAGE")
