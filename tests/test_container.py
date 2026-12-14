@@ -518,6 +518,11 @@ Options       :
     SECRET="first
 sensitive"
 ===
+Options       :
+    SECRET="sensitive"
+[2026-12-14T10:56:53.879Z] ===
+Options:
+[2026-12-14T10:56:53.880Z] still shown
 Running the postCreateCommand
 Error: Command failed: /bin/sh -c echo
 [ -n sensitive ]
@@ -543,6 +548,10 @@ print(json.dumps(dict(outcome="success", containerId={CID!r}, remoteUser="root",
         "Error: resolving step {Value:env Original:...\n"
         "Options       : (hidden)\n"
         "===\n"
+        "Options       : (hidden)\n"
+        "[2026-12-14T10:56:53.879Z] ===\n"
+        "Options: (hidden)\n"
+        "[2026-12-14T10:56:53.880Z] still shown\n"
         "Running the postCreateCommand\n"
         "Error: Command failed: /bin/sh -c ...\n"
         "    at p (devcontainer.js:262:157)\n"

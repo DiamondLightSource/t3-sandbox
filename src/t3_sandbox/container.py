@@ -241,12 +241,14 @@ class _Relay:
 
     def show(self, line: bytes) -> None:
         # A failed command's message continues over lines until its stack
-        # trace or the next CLI log line. Feature options end at a rule.
+        # trace or the next CLI log line. Feature options end at a rule or log line.
         if self.hiding == b"failed" and not (
             line.startswith(b"    at ") or re.match(rb"\[\d{4}-\d\d-\d\dT", line)
         ):
             return
-        if self.hiding == b"options" and not line.startswith(b"==="):
+        if self.hiding == b"options" and not re.match(
+            rb"(?:\[\S+\] )?===|\[\d{4}-\d\d-\d\dT", line
+        ):
             return
         self.hiding = None
         if b"Command failed: " in line:
