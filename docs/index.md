@@ -60,6 +60,11 @@ venv, so set `UV_PROJECT_ENVIRONMENT` per project if that matters.
 **Trust everything under the folder**: every agent can edit all of it,
 including Git hooks and configuration.
 
+Git in the container needs the repository's `.git` inside the mount. A linked
+worktree launched on its own points outside it, so Git fails there. Launch
+from a parent folder that also holds the main clone, or use a standalone
+clone.
+
 `--workspaces` mounts the folder at `/workspaces` instead, and makes that the
 workdir. It implies `--image`. DLS devcontainers mount `~/work` at
 `/workspaces`, so launching from `~/work` with `--workspaces` gives worktree
@@ -92,11 +97,11 @@ registered at a host path. `git worktree prune` in the container drops their
 registrations, and so can `git gc` there. `gc.worktreePruneExpire never`
 stops `git gc`, but not an explicit prune.
 
-### Upgrading from 0.1.0b3
+### Upgrading from 0.1.0b4 and earlier
 
-Older image containers kept the Git state of T3 worktrees in private
-`t3-sandbox-git-*` volumes, which this version no longer mounts. Commit or
-push work in those worktrees first, then recreate each container with
+Image containers from those versions kept the Git state of T3 worktrees in
+private `t3-sandbox-git-*` volumes, which this version no longer mounts.
+Commit or push work in those worktrees first, then recreate each container with
 `--image --recreate`. Afterwards you can remove
 `.git/worktrees/.t3-sandbox/locked` and, if you set it only for t3-sandbox,
 `git config --unset gc.pruneExpire` in each checkout. Remove the old volumes

@@ -429,5 +429,9 @@ def test_mount_point_change_needs_recreate(
     assert launch(workspaces=True, recreate=True) == "/workspaces"
     with pytest.raises(RefusalError, match="Launch with --workspaces"):
         launch()
-    with pytest.raises(RefusalError, match="another image"):
-        container.provision(project, image=True, local_image="c" * 64, workspaces=True)
+    for workspaces in (True, False):
+        # Only suggest the other mount point when it is the sole difference.
+        with pytest.raises(RefusalError, match="another image"):
+            container.provision(
+                project, image=True, local_image="c" * 64, workspaces=workspaces
+            )

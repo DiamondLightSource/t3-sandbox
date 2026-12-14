@@ -44,7 +44,9 @@ makes a venv at `/cache/venv-for<path>` if there is none. Any folder works,
 including a parent folder of clones such as `~/code`: start `t3` there and
 the jail can write to all of them. With `--workspaces` the folder is mounted
 at `/workspaces` instead, as DLS devcontainers mount `~/work`, so worktrees
-made there resolve in those devcontainers too. See “Launcher image” in
+made there resolve in those devcontainers too. Git needs the repository's
+`.git` inside the mount, so launch a linked worktree from a parent folder that
+also holds its main clone, or use a standalone clone. See “Launcher image” in
 `docs/index.md` for T3 worktrees and Git.
 
 **The root shell and automatic lifecycle hooks are outside the jail.**

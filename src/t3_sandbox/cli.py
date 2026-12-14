@@ -115,7 +115,8 @@ def launch(project: Path, args: argparse.Namespace) -> int:
     if args.action != "shell":
         return _mode(project, args, state, browser, image)
     if image:
-        reason = "requested with --image"
+        flag = "workspaces" if getattr(args, "workspaces", False) else "image"
+        reason = f"requested with --{flag}"
     elif config_file(project) is None:
         reason = "no project devcontainer"
     else:

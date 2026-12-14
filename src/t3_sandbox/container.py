@@ -367,13 +367,19 @@ def _launch(
         if not recreate:
             if record.read_text() != f"{cid}\n{reuse_key}":
                 if plan.image:
-                    was = data["Config"]["WorkingDir"]
-                    if was != plan.override["workspaceFolder"]:
-                        flag = "with" if was == "/workspaces" else "without"
+                    # Suggest the other mount point only if it alone differs.
+                    moved = plan.override["workspaceFolder"] != "/workspaces"
+                    (folder / "other").mkdir()
+                    other = image_plan(
+                        project, folder / "other", plan.override["image"], moved
+                    )
+                    if record.read_text() == f"{cid}\n{_reuse_key(other)}":
+                        flag = "with" if moved else "without"
                         raise RefusalError(
-                            f"The image container mounts the folder at {was}. "
-                            f"Launch {flag} --workspaces to use it, or move it "
-                            "with --image --recreate."
+                            "The image container mounts the folder at "
+                            f"{other.override['workspaceFolder']}. Launch {flag} "
+                            "--workspaces to use it, or move it with "
+                            "--image --recreate."
                         )
                     raise RefusalError(
                         "The image container was made with another image or "
