@@ -4,6 +4,8 @@ import fcntl
 import hashlib
 import json
 import os
+import re
+import select
 import shutil
 import signal
 import subprocess
@@ -118,6 +120,7 @@ def _install(cid: str) -> None:
             f"claude-sandbox@{SANDBOX}",
             "install",
             timeout=900,
+            show=True,
             action=f"Installing claude-sandbox {SANDBOX} and T3 Code {T3}",
         )
     except RefusalError as error:
@@ -205,6 +208,45 @@ def _hint(folder: Path, report: bytes) -> str:
     return "Check initializeCommand, Feature resolution and rootless Podman setup."
 
 
+# Resolved values, such as container environment settings, may contain
+# secrets. Keep the program and subcommand of each logged command, and drop
+# the configuration that builds echo as an image label.
+_COMMAND = re.compile(
+    rb"((?:Run|Run in container|Command failed): (?:\S+ ?){0,2}"
+    rb"|LABEL devcontainer\.metadata=).*"
+)
+
+
+class _Relay:
+    """Copy CLI progress to the terminal line by line, without command arguments."""
+
+    def __init__(self, fd: int) -> None:
+        self.fd = fd
+        self.partial = b""
+        self.ended = False
+
+    def read(self, wait: float) -> None:
+        if self.ended:
+            time.sleep(wait)
+            return
+        if not select.select([self.fd], [], [], wait)[0]:
+            return
+        chunk = os.read(self.fd, 65536)
+        self.ended = not chunk
+        *lines, self.partial = (self.partial + chunk).split(b"\n")
+        for line in lines:
+            self.show(line + b"\n")
+
+    def show(self, line: bytes) -> None:
+        with suppress(OSError):
+            os.write(2, _COMMAND.sub(rb"\1...", line, count=1))
+
+    def flush(self) -> None:
+        if self.partial:
+            self.show(self.partial + b"\n")
+            self.partial = b""
+
+
 @contextmanager
 def _cli_session(
     args: list[str], out: int, folder: Path, timeout: float
@@ -217,11 +259,13 @@ def _cli_session(
             stdin=subprocess.DEVNULL,
             cwd=folder if (folder / "image").exists() else None,
             stdout=out,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             start_new_session=True,
         )
     except OSError:
         raise RefusalError("Cannot start devcontainer CLI") from None
+    assert proc.stderr
+    relay = _Relay(proc.stderr.fileno())
     try:
         # Keep the session leader unreaped through result validation. Its PID
         # cannot be reused for an unrelated process group during cleanup.
@@ -235,7 +279,10 @@ def _cli_session(
                     f"Devcontainer timed out after {timeout}s during {_phase(folder)}. "
                     f"{_hint(folder, b'')}"
                 )
-            time.sleep(0.05)
+            relay.read(0.05)
+        # Approved helpers may keep the pipe open. Stop at the CLI's exit.
+        relay.read(0)
+        relay.flush()
         yield status.si_status
     except ChildProcessError:
         raise RefusalError("Lost the devcontainer CLI child process") from None
@@ -244,6 +291,7 @@ def _cli_session(
             os.killpg(proc.pid, signal.SIGKILL)
         raise
     finally:
+        proc.stderr.close()
         proc.wait(timeout=5)
 
 

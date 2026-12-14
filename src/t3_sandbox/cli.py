@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TextIO
 
 from . import session, window
-from .approval import DeclinedError
+from .approval import DeclinedError, ask
 from .config import (
     STATE,
     RefusalError,
@@ -83,12 +83,14 @@ def existing(project: Path, record: Path, image: bool = False) -> str:
 
 def clean(project: Path, record: Path, threads: bool, image: bool = False) -> int:
     cid = existing(project, record, image)
-    if threads and (
-        not sys.stdin.isatty()
-        or input("Delete T3 threads, worktrees and uncommitted work? Type delete: ")
-        != "delete"
-    ):
-        raise RefusalError("Deletion cancelled")
+    if threads:
+        if sys.stdin.isatty():
+            question = (
+                "Delete T3 threads, worktrees and uncommitted work? Type delete: "
+            )
+            ask(question, sys.stdout)
+        if not sys.stdin.isatty() or input() != "delete":
+            raise RefusalError("Deletion cancelled")
     podman("rm", "-f", "-t", "5", cid)
     record.unlink()
     if threads:

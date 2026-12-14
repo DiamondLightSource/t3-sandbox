@@ -489,6 +489,47 @@ def test_stage_error(
     assert hint in str(failure.value)
 
 
+def test_installer_output_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    stub = tmp_path / "podman"
+    stub.write_text("#!/bin/sh\necho downloading T3\necho no space left >&2\nexit 1\n")
+    stub.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    with pytest.raises(RefusalError, match="^Install failed .exit 1.$"):
+        engine.podman("exec", CID, "install", action="Install", show=True)
+    shown = capfd.readouterr()
+    assert shown.out == ""
+    assert "downloading T3" in shown.err and "no space left" in shown.err
+
+
+def test_cli_progress_shown(
+    plan: Plan, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    script = f"""
+import json, sys
+print("Start: Run: podman run -e TOKEN=sensitive example", file=sys.stderr)
+print('STEP 2/2: LABEL devcontainer.metadata="[sensitive]"', file=sys.stderr)
+print("Running the postCreateCommand", file=sys.stderr)
+print("Command failed: /bin/sh -c echo sensitive", file=sys.stderr)
+sys.stderr.write("no newline")
+(open(sys.argv[sys.argv.index("--docker-path") + 1].replace("podman", "checked"), "w")
+    .write({CID!r}))
+print(json.dumps(dict(outcome="success", containerId={CID!r}, remoteUser="root",
+                      remoteWorkspaceFolder="/project")))
+"""
+    assert container._up([sys.executable, "-c", script], plan, tmp_path, 5).id == CID
+    shown = capfd.readouterr()
+    assert shown.out == ""
+    assert shown.err == (
+        "Start: Run: podman run ...\n"
+        "STEP 2/2: LABEL devcontainer.metadata=...\n"
+        "Running the postCreateCommand\n"
+        "Command failed: /bin/sh -c ...\n"
+        "no newline\n"
+    )
+
+
 def test_installer_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         if "install" in args:

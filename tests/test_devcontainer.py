@@ -103,6 +103,7 @@ print({json.dumps({"configuration": resolved})!r})
     assert output.getvalue().count("ON THE HOST") == 2
     assert str(project.parent) in output.getvalue()
     assert "--network=host" in output.getvalue()
+    assert "\n\n\nUse this devcontainer? [y/N] " in output.getvalue()
     assert "sensitive" not in output.getvalue() + repr(plan)
     with pytest.raises(RefusalError, match="terminal"):
         approve(plan, terminal=StringIO("yes"))

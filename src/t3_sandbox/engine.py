@@ -19,19 +19,25 @@ RUN = ["run", "--sig-proxy=false", "-a", "STDOUT", "-a", "STDERR"]
 
 
 def podman(
-    *args: str, timeout: int = 60, optional: bool = False, action: str | None = None
+    *args: str,
+    timeout: int = 60,
+    optional: bool = False,
+    action: str | None = None,
+    show: bool = False,
 ) -> str | None:
+    """Return stdout. With show, both streams go live to the terminal's stderr."""
     action = action or f"Podman {args[0]}"
     try:
         result = subprocess.run(
             ["podman", *args],
-            capture_output=True,
+            stdout=2 if show else subprocess.PIPE,
+            stderr=None if show else subprocess.PIPE,
             stdin=subprocess.DEVNULL,
             text=True,
             timeout=timeout,
         )
         if result.returncode == 0:
-            return result.stdout.strip()
+            return (result.stdout or "").strip()
         if optional and result.returncode == 1:
             return None
     except subprocess.TimeoutExpired:

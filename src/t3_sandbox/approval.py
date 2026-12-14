@@ -16,6 +16,11 @@ class DeclinedError(RefusalError):
     """User opted out of this project configuration."""
 
 
+def ask(question: str, output: TextIO) -> None:
+    """Set a question apart from the output above it."""
+    print("\n\n" + question, end="", flush=True, file=output)
+
+
 def fingerprint(plan: Plan) -> str:
     config = plan.override
     digest = hashlib.sha256(json.dumps(config, sort_keys=True).encode())
@@ -232,7 +237,7 @@ def approve(
             file=output,
         )
     print("Podman", *plan.override["runArgs"], file=output)
-    print("Use this devcontainer? [y/N] ", end="", flush=True, file=output)
+    ask("Use this devcontainer? [y/N] ", output)
     response = terminal.readline()
     if not response:
         raise RefusalError("Approval cancelled")

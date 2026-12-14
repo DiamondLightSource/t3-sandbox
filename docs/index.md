@@ -245,8 +245,12 @@ transitive Features too. Regenerate stale locks with the project's devcontainer
 CLI workflow and recreate to apply changes. Provisioning never writes the lock.
 
 Startup times out after 20 minutes by default. Installation has a separate
-15-minute limit. Errors identify the stage and hide potentially sensitive
-command output. Hangup and termination interrupt startup and trigger cleanup.
+15-minute limit. The devcontainer CLI's progress, including image builds and
+lifecycle hooks, and the installer's output appear on stderr as they run.
+The launcher shortens the commands the CLI logs to their program and
+subcommand, because resolved arguments may contain secrets. Hook and build
+output is shown as written. Errors identify the stage and end with a hint.
+Hangup and termination interrupt startup and trigger cleanup.
 
 (container-ownership)=
 ## Container ownership after an upgrade
