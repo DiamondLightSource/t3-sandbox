@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Threat model &#8212; t3-sandbox 0.1.dev77+gf74b9c41d documentation</title>
+    <title>Threat model &#8212; t3-sandbox 0.1.0b3 documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=a0102d45"></script>
+    <script src="_static/documentation_options.js?v=77659907"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -479,6 +479,9 @@ Other scripts, build inputs and remote content can change unnoticed.
 Hooks from the project, image or Features can run automatically as
 container root on creation, startup or attachment, including on reuse.
 Review changes before reopening. Avoid concurrent edits during launch.</p></li>
+<li><p>The launcher pulls its image by version tag, without checking a digest.
+Anyone who can write to the GitHub package could replace that tag before
+your first pull. An image already in local storage is not pulled again.</p></li>
 <li><p>Keep secrets out of build arguments and environment settings. Substitution
 can put host values into temporary override files, container metadata,
 logs or image layers. Prompt redaction cannot keep them from project code.</p></li>

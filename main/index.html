@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>t3-sandbox &#8212; t3-sandbox 0.1.dev77+gf74b9c41d documentation</title>
+    <title>t3-sandbox &#8212; t3-sandbox 0.1.0b3 documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=a0102d45"></script>
+    <script src="_static/documentation_options.js?v=77659907"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -426,22 +426,24 @@ agents can edit <code class="docutils literal notranslate"><span class="pre">.gi
 later execute. All projects and agents share writable login and startup
 state in <code class="docutils literal notranslate"><span class="pre">~/.config/terminal-config</span></code>. Changes can affect other sessions and
 host tools that use it. See the threat model in <code class="docutils literal notranslate"><span class="pre">docs/threat-model.md</span></code>.</p>
-<p>Install once from a trusted checkout. Keep the launcher and its Python
+<p>Install the released beta. Keep the launcher and its Python
 environment outside every writable bind, including the <strong>parent</strong> directory
 mounted by many DLS projects. Then launch from the project directory.</p>
-<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--link-mode<span class="o">=</span>copy<span class="w"> </span>/trusted/t3-sandbox
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>tool<span class="w"> </span>install<span class="w"> </span>--link-mode<span class="o">=</span>copy<span class="w"> </span>t3-sandbox
 t3-sandbox<span class="w"> </span>--version<span class="w">  </span><span class="c1"># Check the installed launcher version</span>
 <span class="nb">cd</span><span class="w"> </span>/path/to/project
 t3-sandbox
 </pre></div>
 </div>
-<p>After reviewing an update, repeat the install command with <code class="docutils literal notranslate"><span class="pre">--reinstall</span></code>.
-This installs from the package metadata without enforcing the development lockfile.</p>
+<p>If you installed from a checkout, add <code class="docutils literal notranslate"><span class="pre">--reinstall</span></code> once to switch to the
+release. After that, update with <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">tool</span> <span class="pre">upgrade</span> <span class="pre">t3-sandbox</span></code>. Each release has a matching
+image, so update an existing image container with <code class="docutils literal notranslate"><span class="pre">--image</span> <span class="pre">--recreate</span></code>.</p>
 <p>Review the devcontainer, especially host commands, mounts and builds, before
 approving. A missing, unsupported or declined configuration selects the
 launcher image. Use <code class="docutils literal notranslate"><span class="pre">--image</span></code> to skip project configuration altogether.
-This checkout has <strong>no pinned image</strong>. For fallback, pass a trusted local
-image’s full ID with <code class="docutils literal notranslate"><span class="pre">--local-image</span> <span class="pre">ID</span></code>. In a trusted Git checkout, image
+The launcher pulls the image released under <strong>its own version</strong> on first use.
+Installs between releases have no image. Build one and pass its full ID with
+<code class="docutils literal notranslate"><span class="pre">--local-image</span> <span class="pre">ID</span></code>. In a trusted Git checkout, image
 mode requires <code class="docutils literal notranslate"><span class="pre">git</span> <span class="pre">config</span> <span class="pre">--local</span> <span class="pre">gc.pruneExpire</span> <span class="pre">never</span></code>. This retains objects
 needed by hidden worktrees and can increase disk usage. Read “Launcher
 image” in <code class="docutils literal notranslate"><span class="pre">docs/index.md</span></code> for garbage collection precautions and local builds.</p>
@@ -451,13 +453,6 @@ batch Git setup prompt. Start <code class="docutils literal notranslate"><span c
 all clones. <strong>Python is shared.</strong> <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> can remove another clone’s packages
 and <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">venv</span></code> can write to a host <code class="docutils literal notranslate"><span class="pre">.venv</span></code>. See “Multiple repositories” in
 <code class="docutils literal notranslate"><span class="pre">docs/index.md</span></code> for isolation with <code class="docutils literal notranslate"><span class="pre">UV_PROJECT_ENVIRONMENT</span></code> and discovery limits.</p>
-<p>Once the image beta is published, try it in a project without a devcontainer.</p>
-<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span><span class="nv">ref</span><span class="o">=</span>ghcr.io/diamondlightsource/t3-sandbox:image-0.1.0b1
-podman<span class="w"> </span>pull<span class="w"> </span><span class="s2">"</span><span class="nv">$ref</span><span class="s2">"</span><span class="w"> </span><span class="o">&amp;&amp;</span>
-<span class="w">  </span><span class="nv">image</span><span class="o">=</span><span class="k">$(</span>podman<span class="w"> </span>image<span class="w"> </span>inspect<span class="w"> </span>--format<span class="w"> </span><span class="s1">'{{.Id}}'</span><span class="w"> </span><span class="s2">"</span><span class="nv">$ref</span><span class="s2">"</span><span class="k">)</span><span class="w"> </span><span class="o">&amp;&amp;</span>
-<span class="w">  </span>t3-sandbox<span class="w"> </span>--local-image<span class="w"> </span><span class="s2">"</span><span class="nv">$image</span><span class="s2">"</span>
-</pre></div>
-</div>
 <p><strong>The root shell and automatic lifecycle hooks are outside the jail.</strong>
 Anything you run there, including code an agent changed, has the container’s
 rights. The installed <code class="docutils literal notranslate"><span class="pre">claude</span></code>, <code class="docutils literal notranslate"><span class="pre">codex</span></code>, <code class="docutils literal notranslate"><span class="pre">pi</span></code> and <code class="docutils literal notranslate"><span class="pre">t3</span></code> commands run jailed.
@@ -481,22 +476,25 @@ The container stays available for reuse.</p>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--image</span></code></p></td>
 <td><p>Select image mode for a shell, <code class="docutils literal notranslate"><span class="pre">window</span></code> or <code class="docutils literal notranslate"><span class="pre">clean</span></code></p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--no-browser</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--local-image</span> <span class="pre">ID</span></code></p></td>
+<td><p>Use this local image instead of the released one</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--no-browser</span></code></p></td>
 <td><p>Skip display checks and automatic windows</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">window</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">window</span></code></p></td>
 <td><p>Open the running project’s confined window from the host</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--port</span> <span class="pre">3773</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--port</span> <span class="pre">3773</span></code></p></td>
 <td><p>Set the project port. Otherwise reuse the saved port or choose a free one</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--recreate</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--recreate</span></code></p></td>
 <td><p>Replace the container, keeping threads and worktrees</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">clean</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">clean</span></code></p></td>
 <td><p>Remove the container, keeping threads and worktrees</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">clean</span> <span class="pre">--threads</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">clean</span> <span class="pre">--threads</span></code></p></td>
 <td><p>Also delete the T3 volume, including uncommitted worktrees, after confirmation. After plain <code class="docutils literal notranslate"><span class="pre">clean</span></code>, launch again first</p></td>
 </tr>
 </tbody>
@@ -555,14 +553,20 @@ width, diff colours, custom commands, logins and workspace state stay local.</p>
 </section>
 <section id="launcher-image">
 <h2>Launcher image<a class="headerlink" href="#launcher-image" title="Link to this heading">#</a></h2>
-<p>Before publication, build from a trusted launcher checkout.
-Use its immutable local ID. The launcher accepts no tags or project-supplied
-image settings for this mode. Read the <a class="reference internal" href="#git-in-image-mode"><span class="xref myst">Git precautions</span></a>
-before opting in.</p>
+<p>A released launcher uses <code class="docutils literal notranslate"><span class="pre">ghcr.io/diamondlightsource/t3-sandbox</span></code> at the tag
+matching its own version. It pulls the image once and runs it by local ID.
+It accepts no project-supplied image settings for this mode. Read the
+<a class="reference internal" href="#git-in-image-mode"><span class="xref myst">Git precautions</span></a> before opting in.</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span>/path/to/trusted/standalone/clone
+git<span class="w"> </span>config<span class="w"> </span>--local<span class="w"> </span>gc.pruneExpire<span class="w"> </span>never
+t3-sandbox
+</pre></div>
+</div>
+<p>A launcher installed between releases has no published image. Build one from
+a trusted launcher checkout and pass its local ID on each launch. The examples
+below omit this option.</p>
 <div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>podman<span class="w"> </span>build<span class="w"> </span>--ignorefile<span class="w"> </span>Dockerfile.dockerignore<span class="w"> </span>--target<span class="w"> </span>runtime<span class="w"> </span>-t<span class="w"> </span>localhost/t3-sandbox:test<span class="w"> </span>.
 <span class="nv">image</span><span class="o">=</span><span class="k">$(</span>podman<span class="w"> </span>image<span class="w"> </span>inspect<span class="w"> </span>--format<span class="w"> </span><span class="s1">'{{.Id}}'</span><span class="w"> </span>localhost/t3-sandbox:test<span class="k">)</span>
-<span class="nb">cd</span><span class="w"> </span>/path/to/trusted/standalone/clone
-git<span class="w"> </span>config<span class="w"> </span>--local<span class="w"> </span>gc.pruneExpire<span class="w"> </span>never
 t3-sandbox<span class="w"> </span>--local-image<span class="w"> </span><span class="s2">"</span><span class="nv">$image</span><span class="s2">"</span>
 </pre></div>
 </div>
@@ -589,13 +593,13 @@ Set your host Git name and email before launching.</p>
 <p>Each image checkout keeps T3, Python cache and Git worktree registrations
 in separate volumes. Use <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> and <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">run</span> <span class="pre">python</span></code> in the shell. Recreation
 keeps the volumes but Python changes can replace the virtual environment.
-Specify <code class="docutils literal notranslate"><span class="pre">--image</span> <span class="pre">--recreate</span> <span class="pre">--local-image</span> <span class="pre">&quot;$image&quot;</span></code> to replace an image
-container. Automatic fallback stops on <code class="docutils literal notranslate"><span class="pre">--recreate</span></code>. Only
+Specify <code class="docutils literal notranslate"><span class="pre">--image</span> <span class="pre">--recreate</span></code> to replace an image container, including after
+updating the launcher. Automatic fallback stops on <code class="docutils literal notranslate"><span class="pre">--recreate</span></code>. Only
 <code class="docutils literal notranslate"><span class="pre">clean</span> <span class="pre">--image</span> <span class="pre">--threads</span></code> deletes T3 and its registrations. It retains the
 Python cache.</p>
 <section id="multiple-repositories">
 <h3>Multiple repositories<a class="headerlink" href="#multiple-repositories" title="Link to this heading">#</a></h3>
-<p>Run <code class="docutils literal notranslate"><span class="pre">t3-sandbox</span> <span class="pre">--local-image</span> <span class="pre">&quot;$image&quot;</span></code> in a non-Git parent such as <code class="docutils literal notranslate"><span class="pre">~/code</span></code>
+<p>Run <code class="docutils literal notranslate"><span class="pre">t3-sandbox</span></code> in a non-Git parent such as <code class="docutils literal notranslate"><span class="pre">~/code</span></code>
 with no devcontainer of its own. <strong>Start <code class="docutils literal notranslate"><span class="pre">t3</span></code> from that parent before changing
 directories</strong> so the jail’s writable root covers all the clones.
 The parent gets one T3 server, profile and thread volume. Child devcontainers
@@ -619,7 +623,7 @@ for example <code class="docutils literal notranslate"><span class="pre">export<
 <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span></code> and <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">run</span></code>. Change it when switching projects. Plain <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">venv</span></code>
 can write to the host checkout’s <code class="docutils literal notranslate"><span class="pre">.venv</span></code>.</p>
 <p>Close the shells and run <code class="docutils literal notranslate"><span class="pre">clean</span> <span class="pre">--image</span></code> before adding clones. Launch again
-to discover them, or use <code class="docutils literal notranslate"><span class="pre">--image</span> <span class="pre">--recreate</span> <span class="pre">--local-image</span> <span class="pre">&quot;$image&quot;</span></code> after
+to discover them, or use <code class="docutils literal notranslate"><span class="pre">--image</span> <span class="pre">--recreate</span></code> after
 changes. Never use worktrees in a new clone before recreation. Registry
 names depend on clone paths. Back up private work before moving,
 removing or replacing a clone and avoid reusing its path.

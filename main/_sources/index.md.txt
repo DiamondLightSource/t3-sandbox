@@ -5,16 +5,24 @@ Read the [threat model](threat-model.md) before approving a project.
 
 ## Launcher image
 
-Before publication, build from a trusted launcher checkout.
-Use its immutable local ID. The launcher accepts no tags or project-supplied
-image settings for this mode. Read the [Git precautions](#git-in-image-mode)
-before opting in.
+A released launcher uses `ghcr.io/diamondlightsource/t3-sandbox` at the tag
+matching its own version. It pulls the image once and runs it by local ID.
+It accepts no project-supplied image settings for this mode. Read the
+[Git precautions](#git-in-image-mode) before opting in.
+
+```sh
+cd /path/to/trusted/standalone/clone
+git config --local gc.pruneExpire never
+t3-sandbox
+```
+
+A launcher installed between releases has no published image. Build one from
+a trusted launcher checkout and pass its local ID on each launch. The examples
+below omit this option.
 
 ```sh
 podman build --ignorefile Dockerfile.dockerignore --target runtime -t localhost/t3-sandbox:test .
 image=$(podman image inspect --format '{{.Id}}' localhost/t3-sandbox:test)
-cd /path/to/trusted/standalone/clone
-git config --local gc.pruneExpire never
 t3-sandbox --local-image "$image"
 ```
 
@@ -44,14 +52,14 @@ Set your host Git name and email before launching.
 Each image checkout keeps T3, Python cache and Git worktree registrations
 in separate volumes. Use `uv sync` and `uv run python` in the shell. Recreation
 keeps the volumes but Python changes can replace the virtual environment.
-Specify `--image --recreate --local-image "$image"` to replace an image
-container. Automatic fallback stops on `--recreate`. Only
+Specify `--image --recreate` to replace an image container, including after
+updating the launcher. Automatic fallback stops on `--recreate`. Only
 `clean --image --threads` deletes T3 and its registrations. It retains the
 Python cache.
 
 ### Multiple repositories
 
-Run `t3-sandbox --local-image "$image"` in a non-Git parent such as `~/code`
+Run `t3-sandbox` in a non-Git parent such as `~/code`
 with no devcontainer of its own. **Start `t3` from that parent before changing
 directories** so the jail's writable root covers all the clones.
 The parent gets one T3 server, profile and thread volume. Child devcontainers
@@ -79,7 +87,7 @@ for example `export UV_PROJECT_ENVIRONMENT=/cache/venv-myproject` before
 can write to the host checkout's `.venv`.
 
 Close the shells and run `clean --image` before adding clones. Launch again
-to discover them, or use `--image --recreate --local-image "$image"` after
+to discover them, or use `--image --recreate` after
 changes. Never use worktrees in a new clone before recreation. Registry
 names depend on clone paths. Back up private work before moving,
 removing or replacing a clone and avoid reusing its path.

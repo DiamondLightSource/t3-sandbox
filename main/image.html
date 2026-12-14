@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Default image &#8212; t3-sandbox 0.1.dev77+gf74b9c41d documentation</title>
+    <title>Default image &#8212; t3-sandbox 0.1.0b3 documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=a0102d45"></script>
+    <script src="_static/documentation_options.js?v=77659907"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -454,8 +454,10 @@
                   
   <section id="default-image">
 <h1>Default image<a class="headerlink" href="#default-image" title="Link to this heading">#</a></h1>
-<p>Copier’s <code class="docutils literal notranslate"><span class="pre">docker:</span> <span class="pre">false</span></code> is intentional. Template 5.6.0 generates a different
-application entrypoint and a competing tag publisher.</p>
+<p>Releases follow the Copier template, with one tag for the image and the Python
+package. <code class="docutils literal notranslate"><span class="pre">docker:</span> <span class="pre">false</span></code> is still intentional. The template’s own container
+workflow builds amd64 only and tests an application entrypoint.
+<code class="docutils literal notranslate"><span class="pre">.github/workflows/_container.yml</span></code> replaces it.</p>
 <p>Build and test from the repository root on a disposable Linux host with
 rootless Podman, user namespaces and /dev/net/tun. The smoke test uses host
 networking and loopback port 3775. All mounts are temporary.</p>
@@ -476,7 +478,7 @@ upgrades. There is no separate upstream compatibility guarantee.</p>
 <section id="launcher-contract-8">
 <h2>Launcher contract (#8)<a class="headerlink" href="#launcher-contract-8" title="Link to this heading">#</a></h2>
 <ul class="simple">
-<li><p>Keep the launcher on the host. Pin the released image by manifest digest.
+<li><p>Keep the launcher on the host. It uses the image tagged with its own version.
 Set <code class="docutils literal notranslate"><span class="pre">overrideCommand:</span> <span class="pre">false</span></code> and keep the image entrypoint and sleep command.
 Tini reaps children and forwards stop signals to the process group.
 Wait with a timeout for <code class="docutils literal notranslate"><span class="pre">/run/t3-sandbox-ready</span></code>. Its single line contains
@@ -522,36 +524,23 @@ volume and move the link aside without following it, then restart.</p>
 </section>
 <section id="release">
 <h2>Release<a class="headerlink" href="#release" title="Link to this heading">#</a></h2>
-<ol class="arabic simple">
-<li><p>The repository owner enables Pages from the root of <code class="docutils literal notranslate"><span class="pre">gh-pages</span></code> and
-protects the <code class="docutils literal notranslate"><span class="pre">image-release</span></code> environment with required reviewers and
-<strong>tag-only</strong> deployment rules matching <code class="docutils literal notranslate"><span class="pre">image-*</span></code>. Protect release tags.</p></li>
-<li><p>Tag the reviewed commit <code class="docutils literal notranslate"><span class="pre">image-0.1.0b1</span></code>. Wait for CI and the published
-GitHub prerelease with <code class="docutils literal notranslate"><span class="pre">docs.zip</span></code>. This tag never publishes to PyPI.
-Run <code class="docutils literal notranslate"><span class="pre">gh</span> <span class="pre">workflow</span> <span class="pre">run</span> <span class="pre">image.yml</span> <span class="pre">--ref</span> <span class="pre">image-0.1.0b1</span></code> and approve the
-deployment after both native builds and tests pass.</p></li>
-<li><p>Make the GHCR package public and verify anonymous access, both platforms
-and the index digest before pinning it in the launcher.</p></li>
-</ol>
-<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span><span class="nv">image</span><span class="o">=</span>ghcr.io/diamondlightsource/t3-sandbox:image-0.1.0b1
-skopeo<span class="w"> </span>inspect<span class="w"> </span>--no-creds<span class="w"> </span>--raw<span class="w"> </span><span class="s2">"docker://</span><span class="nv">$image</span><span class="s2">"</span><span class="w"> </span>&gt;<span class="w"> </span>index.json<span class="w"> </span><span class="o">&amp;&amp;</span>
-<span class="w">  </span>jq<span class="w"> </span>-e<span class="w"> </span><span class="s1">'[.manifests[].platform.architecture] | sort == ["amd64","arm64"]'</span><span class="w"> </span>index.json<span class="w"> </span><span class="o">&amp;&amp;</span>
-<span class="w">  </span>skopeo<span class="w"> </span>manifest-digest<span class="w"> </span>index.json
-podman<span class="w"> </span>pull<span class="w"> </span><span class="s2">"</span><span class="nv">$image</span><span class="s2">"</span>
+<p>Tag the reviewed <code class="docutils literal notranslate"><span class="pre">main</span></code> commit with a version such as <code class="docutils literal notranslate"><span class="pre">0.1.0b3</span></code> and push the
+tag. CI runs every check, builds and tests the image on both architectures,
+then pushes it to <code class="docutils literal notranslate"><span class="pre">ghcr.io/diamondlightsource/t3-sandbox:0.1.0b3</span></code>. Only then
+does it publish the same version to PyPI and create the GitHub release.
+If a step fails, rerun the failed jobs. The workflow refuses to overwrite a
+published image tag, so fix a bad release with a new version.</p>
+<p>Before the first tag, the owner adds a pending PyPI trusted publisher for
+<code class="docutils literal notranslate"><span class="pre">t3-sandbox</span></code> (owner <code class="docutils literal notranslate"><span class="pre">DiamondLightSource</span></code>, repository <code class="docutils literal notranslate"><span class="pre">t3-sandbox</span></code>, workflow
+<code class="docutils literal notranslate"><span class="pre">ci.yml</span></code>, environment <code class="docutils literal notranslate"><span class="pre">release</span></code>). After the first push, make the GHCR package
+public if needed. Enable Pages from the root of <code class="docutils literal notranslate"><span class="pre">gh-pages</span></code> to serve the docs.
+Anyone who can push a version tag can release. Consider a
+tag ruleset. Check that a release can be pulled without logging in.</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>skopeo<span class="w"> </span>inspect<span class="w"> </span>--no-creds<span class="w"> </span>--raw<span class="w"> </span>docker://ghcr.io/diamondlightsource/t3-sandbox:0.1.0b3<span class="w"> </span><span class="p">|</span>
+<span class="w">  </span>jq<span class="w"> </span>-e<span class="w"> </span><span class="s1">'[.manifests[].platform.architecture] | sort == ["amd64","arm64"]'</span>
+uvx<span class="w"> </span>t3-sandbox@0.1.0b3<span class="w"> </span>--version
 </pre></div>
 </div>
-<p>Only manual dispatch on a published image tag can push. The workflow checks
-approval, environment protections and the release commit, then publishes
-the tested archives under that same tag. An existing tag or inconclusive
-registry lookup blocks publication. Keep other writers off this package
-because the check and push are separate.</p>
-<p>After the digest pin is reviewed and merged, the owner sets up the <code class="docutils literal notranslate"><span class="pre">release</span></code>
-environment with reviewers and numeric tag rules, and a pending PyPI trusted
-publisher for <code class="docutils literal notranslate"><span class="pre">t3-sandbox</span></code> (owner <code class="docutils literal notranslate"><span class="pre">DiamondLightSource</span></code>, repository <code class="docutils literal notranslate"><span class="pre">t3-sandbox</span></code>,
-workflow <code class="docutils literal notranslate"><span class="pre">ci.yml</span></code>, environment <code class="docutils literal notranslate"><span class="pre">release</span></code>). Tag that commit <code class="docutils literal notranslate"><span class="pre">0.1.0b1</span></code>, approve
-the Python deployment and verify the wheel and sdist on PyPI and the GitHub
-prerelease. Check the installed command with
-<code class="docutils literal notranslate"><span class="pre">uvx</span> <span class="pre">--from</span> <span class="pre">t3-sandbox==0.1.0b1</span> <span class="pre">t3-sandbox</span> <span class="pre">--help</span></code>.</p>
 </section>
 </section>
 
