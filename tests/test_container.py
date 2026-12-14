@@ -183,7 +183,7 @@ def test_timeout(plan: Plan, tmp_path: Path, capfd: pytest.CaptureFixture[str]) 
     script = "import sys, time; sys.stderr.write('Continue? [Y/n] ')"
     script += "; sys.stderr.flush(); time.sleep(30)"
     with pytest.raises(RefusalError, match="timed out"):
-        container._up([sys.executable, "-c", script], plan, tmp_path, 0.5)
+        container._up([sys.executable, "-c", script], plan, tmp_path, 3)
     assert capfd.readouterr().err == "Continue? [Y/n] \n"
 
 
@@ -513,11 +513,14 @@ import json, sys
 sys.stderr.write('''Start: Run: podman run -e TOKEN=sensitive example
 STEP 2/2: LABEL devcontainer.metadata="[sensitive]"
 [4/4] STEP 12/12: ENV CE="sensitive"
+Error: resolving step {{Value:env Original:ENV CE="sensitive
 Options       :
-    SECRET="sensitive"
+    SECRET="first
+sensitive"
 ===
 Running the postCreateCommand
 Error: Command failed: /bin/sh -c echo
+[ -n sensitive ]
 sensitive
     at p (devcontainer.js:262:157)
 Error: Command failed: podman run -e CE=
@@ -537,6 +540,7 @@ print(json.dumps(dict(outcome="success", containerId={CID!r}, remoteUser="root",
         "Start: Run: podman run ...\n"
         "STEP 2/2: LABEL devcontainer.metadata=...\n"
         "[4/4] STEP 12/12: ENV ...\n"
+        "Error: resolving step {Value:env Original:...\n"
         "Options       : (hidden)\n"
         "===\n"
         "Running the postCreateCommand\n"

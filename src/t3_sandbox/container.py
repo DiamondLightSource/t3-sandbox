@@ -208,12 +208,13 @@ def _hint(folder: Path, report: bytes) -> str:
     return "Check initializeCommand, Feature resolution and rootless Podman setup."
 
 
-# Resolved values, such as container environment settings, may contain
-# secrets. Keep the program and subcommand of each logged command, cut ENV
-# steps after ENV, and drop the configuration a build echoes as a label.
+# Best effort: resolved values, such as container environment settings, may
+# contain secrets. Keep the program and subcommand of each logged command,
+# cut ENV steps and Podman's parse errors, and drop the configuration a build
+# echoes as a label.
 _COMMAND = re.compile(
     rb"((?:Run|Run in container|Command failed): (?:\S+ ?){0,2}"
-    rb"|STEP \d+/\d+: ENV |LABEL devcontainer\.metadata=).*"
+    rb"|STEP \d+/\d+: ENV |Original:|LABEL devcontainer\.metadata=).*"
 )
 
 
@@ -240,10 +241,12 @@ class _Relay:
 
     def show(self, line: bytes) -> None:
         # A failed command's message continues over lines until its stack
-        # trace or the next log line. Feature option values are indented.
-        if self.hiding == b"failed" and not line.startswith((b"[", b"    at ")):
+        # trace or the next CLI log line. Feature options end at a rule.
+        if self.hiding == b"failed" and not (
+            line.startswith(b"    at ") or re.match(rb"\[\d{4}-\d\d-\d\dT", line)
+        ):
             return
-        if self.hiding == b"options" and line[:1].isspace():
+        if self.hiding == b"options" and not line.startswith(b"==="):
             return
         self.hiding = None
         if b"Command failed: " in line:
