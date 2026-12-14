@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>t3-sandbox &#8212; t3-sandbox 0.1.0b5 documentation</title>
+    <title>t3-sandbox &#8212; t3-sandbox 0.1.0b6 documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
-    <script src="_static/documentation_options.js?v=18948dd3"></script>
+    <script src="_static/documentation_options.js?v=2f6c07b9"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/clipboard.min.js?v=a7894cd8"></script>
@@ -764,8 +764,18 @@ Without a lockfile, Feature resolution can change between builds. Review
 transitive Features too. Regenerate stale locks with the project’s devcontainer
 CLI workflow and recreate to apply changes. Provisioning never writes the lock.</p>
 <p>Startup times out after 20 minutes by default. Installation has a separate
-15-minute limit. Errors identify the stage and hide potentially sensitive
-command output. Hangup and termination interrupt startup and trigger cleanup.</p>
+15-minute limit. The devcontainer CLI’s progress, including image builds and
+lifecycle hooks, and the installer’s output appear on stderr as they run.
+Resolved values may contain secrets, so the launcher cuts the CLI’s own log
+as a best effort: commands it runs keep only their program and subcommand,
+the rest of a failed command’s message is dropped, <code class="docutils literal notranslate"><span class="pre">ENV</span></code> build steps, Podman
+Dockerfile errors and the image metadata label lose their values, and Feature
+option values are hidden. This cannot catch every form. As the
+<a class="reference internal" href="threat-model.html"><span class="std std-doc">threat model</span></a> advises, keep secrets out of build arguments
+and environment settings. Anything printed by project hooks, Dockerfile
+commands or Feature scripts themselves is shown as is. Errors identify the
+stage and end with a hint.
+Hangup and termination interrupt startup and trigger cleanup.</p>
 </section>
 <section id="container-ownership">
 <span id="container-ownership-after-an-upgrade"></span><h2>Container ownership after an upgrade<a class="headerlink" href="#container-ownership" title="Link to this heading">#</a></h2>
